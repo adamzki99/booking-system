@@ -1,15 +1,15 @@
 {
-  "approved_at": "2026-11-28T08:51:53Z",
-  "approved_commit": "0cb112423d794cfe5183d9066f295e8b208ffd11",
+  "approved_at": "2026-12-04T13:51:17Z",
+  "approved_commit": "87d65496b28fa0691f3cf89694cf3ffce0317840",
   "entries": [
     {
       "mode": "100644",
-      "oid": "676edc41c0cc3fe04418591b09a72eac74353f63",
+      "oid": "56d20535d9534fb9eedee2ef0458b87b5b84076c",
       "path": ".opencode/agents/builder.md"
     },
     {
       "mode": "100644",
-      "oid": "f18a6e1c02072649408b94ca5a3666951c55d449",
+      "oid": "cd2088a16f28f4eb2fe50c3de03affe8e52f0f1a",
       "path": ".opencode/agents/fixer.md"
     },
     {
@@ -624,7 +624,7 @@
     },
     {
       "mode": "100644",
-      "oid": "482d174ac9f4a5d712f959f6c71394c8663f4c98",
+      "oid": "35239cfb07250059ecef5949cda14a46beb0737d",
       "path": "AGENTS.md"
     },
     {
