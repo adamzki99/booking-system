@@ -1,0 +1,66 @@
+name: booking-system-factory
+
+services:
+  docker:
+    image: docker:27-dind
+    privileged: true
+    command: ["--storage-driver=overlay2"]
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+    volumes:
+      - docker-certs-ca:/certs/ca
+      - docker-certs-client:/certs/client
+      - docker-data:/var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  ticker:
+    build:
+      context: ../../..
+      dockerfile: dev-ops/factory/docker/Dockerfile
+    depends_on:
+      docker:
+        condition: service_healthy
+    environment:
+      DOCKER_HOST: tcp://docker:2376
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
+      FACTORY_SESSION_RUNTIME: docker
+      FACTORY_LOG_FILE: /dev/null
+      FACTORY_PRESERVE_SESSION_LOGS: never
+      FACTORY_LOG_SESSION_OUTPUT: metadata
+      FACTORY_REPO: ${FACTORY_REPO:?set FACTORY_REPO}
+      FACTORY_SCHEDULE: ${FACTORY_SCHEDULE:-0 * * * *}
+      FACTORY_TRUSTED_LOGINS: ${FACTORY_TRUSTED_LOGINS:-}
+      FACTORY_LOGIN: ${FACTORY_LOGIN:-}
+      FACTORY_GITHUB_APP_ID: ${FACTORY_GITHUB_APP_ID:-}
+      FACTORY_GITHUB_APP_PRIVATE_KEY: ${FACTORY_GITHUB_APP_PRIVATE_KEY:-}
+      FACTORY_GITHUB_INSTALLATION_ID: ${FACTORY_GITHUB_INSTALLATION_ID:-}
+      FACTORY_WORKER_IMAGE: ${FACTORY_WORKER_IMAGE:-booking-system-factory:latest}
+      FACTORY_WORKER_ENV_PASSTHROUGH: ${FACTORY_WORKER_ENV_PASSTHROUGH:-OPENCODE_API_KEY,OPENAI_API_KEY,ANTHROPIC_API_KEY,GOOGLE_API_KEY,GEMINI_API_KEY,OPENROUTER_API_KEY,AZURE_OPENAI_API_KEY,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,AWS_REGION,OPENCODE_AUTH_JSON_B64,OPENCODE_CONFIG_JSON_B64}
+      FACTORY_ON_USAGE_FILLED: ${FACTORY_ON_USAGE_FILLED:-backup}
+      FACTORY_MAX_FIX_SESSIONS: ${FACTORY_MAX_FIX_SESSIONS:-1}
+      FACTORY_SESSION_TIMEOUT: ${FACTORY_SESSION_TIMEOUT:-3000}
+      FACTORY_RUN_ON_STARTUP: ${FACTORY_RUN_ON_STARTUP:-1}
+      FACTORY_BUILD_WORKER_IMAGE: ${FACTORY_BUILD_WORKER_IMAGE:-1}
+      # Provider/model auth (pass-through to worker containers)
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      OPENCODE_AUTH_JSON_B64: ${OPENCODE_AUTH_JSON_B64:-}
+      OPENCODE_CONFIG_JSON_B64: ${OPENCODE_CONFIG_JSON_B64:-}
+    volumes:
+      - docker-certs-client:/certs/client:ro
+    restart: unless-stopped
+
+volumes:
+  docker-certs-ca:
+  docker-certs-client:
+  docker-data:
