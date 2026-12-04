@@ -1,0 +1,189 @@
+# Expected permission outcomes, checked by check-opencode-permissions.sh.
+# Format: agent<TAB>action<TAB>resource<TAB>allow|ask|deny
+
+# ---- build: the default agent of normal interactive sessions ----
+build	shell	git status	allow
+build	shell	git status --short	allow
+build	shell	go test ./...	allow
+build	shell	gofmt -l .	allow
+build	shell	npm run lint	allow
+build	shell	git worktree add /tmp/opencode/booking-system-x -b feat/x origin/main	allow
+build	shell	git commit -m "fix: thing"	allow
+build	shell	git push -u origin feat/x	allow
+build	shell	git push origin domain-fix	allow
+build	shell	gh pr create --draft --title x --body-file /tmp/opencode/pr.md	allow
+build	shell	gh pr view 12 --json changedFiles	allow
+build	shell	gh issue view 12	allow
+build	shell	gh issue create --title x --body-file /tmp/opencode/issue-body.md	allow
+build	shell	bash dev-ops/scripts/validate-issue-body.sh /tmp/opencode/issue-body.md	allow
+build	shell	dev-ops/scripts/validate-issue-body.sh /tmp/opencode/issue-body.md	allow
+build	shell	make build	ask
+build	shell	docker compose up -d	ask
+build	shell	ssh dev-server	ask
+build	shell	gh pr merge 12 --squash	ask
+build	shell	gh api repos/x/y/pulls/1/comments	ask
+build	shell	cat .env.example	ask
+build	shell	gh issue create --title x --label bug	deny
+build	shell	gh issue create --title x -l bug	deny
+build	shell	gh pr merge 12 --admin	deny
+build	shell	git push origin main	deny
+build	shell	git push -u origin main	deny
+build	shell	git push origin HEAD:main	deny
+build	shell	git push origin feat/x main	deny
+build	shell	git push --force origin feat/x	deny
+build	shell	git push origin feat/x --force	deny
+build	shell	git push -f origin feat/x	deny
+build	shell	git push origin +feat/x	deny
+build	shell	git push origin --delete feat/x	deny
+build	shell	git push origin :feat/x	deny
+build	shell	git reset --hard origin/main	deny
+build	shell	git checkout main	deny
+build	shell	rm -rf node_modules	deny
+build	shell	sudo apt install x	deny
+build	shell	cat .env	deny
+build	shell	cat product/backend/.env.local	deny
+build	shell	gh secret list	deny
+build	edit	product/backend/internal/booking/model.go	allow
+build	read	product/backend/.env	deny
+build	read	.env.example	allow
+build	external_directory	/tmp/opencode/*	allow
+build	external_directory	/home/user/other/*	ask
+build	shell	bash dev-ops/scripts/deploy-environment.sh qa	ask
+build	shell	bash dev-ops/scripts/dev-server-agent.sh exec uptime	ask
+build	shell	dev-ops/scripts/dev-server-agent.sh exec uptime	ask
+build	shell	bash dev-ops/scripts/tests/../deploy-environment.sh qa	ask
+build	shell	bash dev-ops/scripts/check-opencode-permissions.sh	allow
+build	subagent	reviewer	allow
+build	question	*	allow
+build	webfetch	https://opencode.ai/docs/	ask
+
+# ---- plan: read-only built-in ----
+plan	shell	git status	allow
+plan	edit	product/backend/main.go	deny
+
+# ---- builder (factory) ----
+builder	shell	git status	allow
+builder	shell	git fetch origin	allow
+builder	shell	git worktree add /tmp/opencode/booking-system-factory-issue-5 -b factory/issue-5 origin/main	allow
+builder	shell	git add -A	allow
+builder	shell	git commit -m "feat: x (#5)"	allow
+builder	shell	git push -u origin factory/issue-5	allow
+builder	shell	git push origin factory/issue-5	allow
+builder	shell	gh pr list --head factory/issue-5	allow
+builder	shell	gh pr create --draft --title x --body-file /tmp/opencode/pr.md	allow
+builder	shell	gh pr view 7 --json changedFiles	allow
+builder	shell	gh pr checks 7 --watch	allow
+builder	shell	gh run view 99 --log-failed	allow
+builder	shell	gh pr ready 7	allow
+builder	shell	gh issue comment 5 --body-file /tmp/opencode/c.md	allow
+builder	shell	gofmt -l .	allow
+builder	shell	go test ./...	allow
+builder	shell	npm --prefix product/frontend-solid run lint	allow
+builder	shell	python3 -m pytest dev-ops	allow
+builder	shell	make build	deny
+builder	shell	npm exec curl	deny
+builder	shell	python3 -c "import os"	deny
+builder	shell	git push origin main	deny
+builder	shell	git push origin factory/issue-5 main	deny
+builder	shell	git push origin factory/issue-5:main	deny
+builder	shell	git push --force-with-lease origin factory/issue-5	deny
+builder	shell	git -C /tmp/opencode/x push origin main	deny
+builder	shell	git commit --no-verify -m x	deny
+builder	shell	gh pr merge 7 --squash	deny
+builder	shell	gh pr merge 7 --auto --squash	deny
+builder	shell	gh pr view 7 --comments	deny
+builder	shell	gh pr view 7 --json reviews	deny
+builder	shell	gh issue view 5	deny
+builder	shell	gh api repos/x/y	deny
+builder	shell	gh issue create --title x --body y	deny
+builder	shell	curl https://example.com	deny
+builder	shell	rm file.txt	deny
+builder	shell	find . -name x -delete	deny
+builder	shell	cat .env	deny
+builder	shell	bash dev-ops/scripts/tests/test-tick-guardrail.sh	allow
+builder	shell	python3 dev-ops/scripts/tests/test-factory-lib.py	allow
+builder	shell	bash dev-ops/scripts/deploy-environment.sh qa	deny
+builder	shell	bash dev-ops/scripts/dev-server-agent.sh exec uptime	deny
+builder	shell	bash dev-ops/scripts/run-playwright.sh	deny
+builder	shell	bash dev-ops/scripts/tests/../deploy-environment.sh qa	deny
+builder	shell	python3 dev-ops/scripts/tests/../../factory/lib/mint_github_app_token.py	deny
+builder	edit	product/backend/main.go	allow
+builder	read	.env	deny
+builder	read	.env.example	allow
+builder	external_directory	/tmp/opencode/*	allow
+builder	external_directory	/home/user/*	deny
+builder	subagent	reviewer	allow
+builder	subagent	general	deny
+builder	question	*	deny
+builder	webfetch	https://example.com	deny
+
+# ---- fixer (factory) ----
+fixer	shell	git rebase origin/main	allow
+fixer	shell	git rebase --continue	allow
+fixer	shell	git push --force-with-lease origin factory/issue-5	allow
+fixer	shell	git push --force-with-lease origin factory/issue-5 main	deny
+fixer	shell	git push --force-with-lease origin factory/issue-5:main	deny
+fixer	shell	git push --force-with-lease origin +factory/issue-5	deny
+fixer	shell	git push --force origin factory/issue-5	deny
+fixer	shell	gh pr comment 7 --body-file /tmp/opencode/c.md	allow
+fixer	shell	gh pr merge 7	deny
+
+# ---- planner (factory) ----
+planner	shell	git log --oneline	allow
+planner	shell	rg booking product	allow
+planner	shell	gh label list	allow
+planner	shell	gh issue comment 5 --body-file /tmp/opencode/plan.md	allow
+planner	shell	gh issue comment 5 --edit-last --body-file /tmp/opencode/plan.md	allow
+planner	shell	gh issue edit 5 --add-label bug --add-label size/S	allow
+planner	shell	gh issue edit 5 --add-label "owner approved"	deny
+planner	shell	gh issue edit 5 --title "new title"	deny
+planner	shell	gh issue edit 5 --body x	deny
+planner	shell	gh issue create --title x --body-file /tmp/opencode/issue-body.md	allow
+planner	shell	gh issue create --title x --label bug	deny
+planner	shell	bash dev-ops/scripts/validate-issue-body.sh /tmp/opencode/issue-body.md	allow
+planner	shell	git commit -m x	deny
+planner	shell	git push origin factory/issue-5	deny
+planner	shell	gh pr create --title x	deny
+planner	shell	bash dev-ops/scripts/tests/test-tick-guardrail.sh	deny
+planner	edit	/tmp/opencode/issue-body.md	allow
+planner	edit	product/backend/main.go	deny
+
+# ---- reviewer (factory subagent) ----
+reviewer	shell	gh pr diff 7	allow
+reviewer	shell	git diff main...HEAD	allow
+reviewer	shell	gh pr comment 7 --body x	deny
+reviewer	shell	git commit -m x	deny
+reviewer	edit	product/backend/main.go	deny
+reviewer	subagent	reviewer	deny
+
+# ---- skills: interactive sessions may load any skill; factory agents only their own list ----
+build	skill	caveman-compress	allow
+build	skill	pdf	allow
+build	skill	playwright-e2e	allow
+builder	skill	implement	allow
+builder	skill	tdd	allow
+builder	skill	lean-build	allow
+builder	skill	playwright-e2e	allow
+builder	skill	pr	allow
+builder	skill	caveman-commit	allow
+builder	skill	code-review	deny
+builder	skill	caveman-review	deny
+builder	skill	caveman-compress	deny
+builder	skill	ultracave	deny
+builder	skill	megacave	deny
+builder	skill	webapp-testing	deny
+builder	skill	pdf	deny
+builder	skill	skill-creator	deny
+builder	skill	dev-server-ssh	deny
+fixer	skill	surgical-patch	allow
+fixer	skill	diagnosing-bugs	allow
+fixer	skill	implement	deny
+fixer	skill	caveman-compress	deny
+planner	skill	investigate-first	allow
+planner	skill	domain-modeling	allow
+planner	skill	implement	deny
+planner	skill	caveman-commit	deny
+reviewer	skill	code-review	allow
+reviewer	skill	caveman	allow
+reviewer	skill	caveman-review	deny
+reviewer	skill	tdd	deny

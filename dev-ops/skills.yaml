@@ -5,10 +5,16 @@
 #   id:   kebab-case directory name under .opencode/skills/ (the OpenCode skill ID)
 #   repo: git URL of the source repository
 #   path: directory inside that repo containing the skill (must contain SKILL.md)
-#   ref:  branch, tag, or commit (optional; defaults to the repo's default branch)
+#   ref:  commit SHA to fetch. Always pin a full SHA so a fresh install is
+#         reproducible and upstream changes arrive only through a reviewed
+#         change to this file. request-skills.sh skips skills that are
+#         already installed, so a new ref only applies after the skill's
+#         folder under .opencode/skills/ is deleted and fetched again.
 #
 # Repository-owned skills use local_path instead of repo/path/ref:
 #   local_path: directory in this repository containing SKILL.md
+# Use local_path for any upstream skill this repository edits, so the edits
+# live in dev-ops/skills/ and are not mistaken for upstream content.
 #
 # Skills are discovered by OpenCode from .opencode/skills/ (see
 # https://opencode.ai/v2/docs/skills/
@@ -17,42 +23,53 @@ skills:
   - id: skill-creator
     repo: https://github.com/anthropics/skills.git
     path: skills/skill-creator
+    ref: 6e83444ffacecd38b93d1be8381967de84a427f6
 
   - id: pdf
     repo: https://github.com/anthropics/skills.git
     path: skills/pdf
+    ref: 6e83444ffacecd38b93d1be8381967de84a427f6
 
+  # Upstream anthropics/skills skills/frontend-design, with repository rules
+  # added (fixed Solid stack, mockups, theme tokens).
   - id: frontend-design
-    repo: https://github.com/anthropics/skills.git
-    path: skills/frontend-design
+    local_path: dev-ops/skills/frontend-design
 
   - id: code-review
     repo: https://github.com/mattpocock/skills.git
     path: skills/engineering/code-review
+    ref: e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1
 
+  # Upstream mattpocock/skills skills/engineering/implement, with the
+  # frontend mockup paragraph added and code-review run before committing.
   - id: implement
-    repo: https://github.com/mattpocock/skills.git
-    path: skills/engineering/implement
+    local_path: dev-ops/skills/implement
 
   - id: pr
     repo: https://github.com/mattpocock/skills.git
     path: skills/engineering/pr
+    ref: e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1
 
   - id: diagnosing-bugs
     repo: https://github.com/mattpocock/skills.git
     path: skills/engineering/diagnosing-bugs
+    ref: e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1
 
   - id: tdd
     repo: https://github.com/mattpocock/skills.git
     path: skills/engineering/tdd
+    ref: e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1
 
   - id: domain-modeling
     repo: https://github.com/mattpocock/skills.git
     path: skills/engineering/domain-modeling
+    ref: e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1
 
-  - id: webapp-testing
-    repo: https://github.com/anthropics/skills.git
-    path: skills/webapp-testing
+  # Replaces anthropics/skills webapp-testing (Python Playwright against a
+  # local server), which does not match this repository's TypeScript
+  # Playwright suite in dev-ops/testing.
+  - id: playwright-e2e
+    local_path: dev-ops/skills/playwright-e2e
 
   - id: dev-server-ssh
     local_path: dev-ops/skills/dev-server-ssh
@@ -66,47 +83,59 @@ skills:
   - id: caveman
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/caveman
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: ultracave
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/ultracave
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: megacave
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/megacave
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: investigate-first
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/investigate-first
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: lean-build
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/lean-build
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: surgical-patch
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/surgical-patch
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: safe-refactor
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/safe-refactor
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: migration
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/migration
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: verify-and-stop
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/verify-and-stop
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: caveman-commit
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/caveman-commit
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: caveman-review
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/caveman-review
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: caveman-compress
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/caveman-compress
+    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
