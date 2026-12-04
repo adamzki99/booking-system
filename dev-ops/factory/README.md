@@ -183,8 +183,10 @@ Then `command -v gopls typescript-language-server` prints:
      - **fix sessions** - for open factory PRs (head `factory/issue-*`) that are
        blocked from merge (failing/status checks, changes requested, merge
        conflicts/non-mergeable, a draft older than the session timeout, all
-       green and mergeable but unmerged, or mergeable status not yet computed).
-       A fixer resumes the builder lifecycle to make the PR mergeable. Before
+       green and mergeable but unmerged). A mergeable status that is not yet
+       computed (`UNKNOWN`) is deferred to the next tick. A fixer resumes the
+       builder lifecycle to make the PR mergeable.
+       Before
        each fix session the orchestrator posts a `factory:attempt` marker so
        failed sessions count; after `FACTORY_ATTEMPT_BUDGET` attempts
        (default 3) the PR is escalated with the `factory-blocked` label and a
@@ -223,7 +225,9 @@ created. The system owner steers the project by interacting with issues only.
   a summary comment, and is skipped until a human removes the label. The
   summary starts with `<!-- factory:blocked:<sha> -->`; it remains after the
   label is removed and resets the attempt budget, so removing the label makes
-  the PR a candidate again. Plan markers count only when their comment author
+  the PR a candidate again. Attempt and blocked markers count only when their
+  comment author is in the trusted set, so outsiders cannot forge the budget.
+  Plan markers count only when their comment author
   matches `FACTORY_LOGIN`; an
   unset `FACTORY_LOGIN` trusts no plan marker. Login comparisons treat the REST
   `[bot]` suffix and the GraphQL bare slug as the same identity.

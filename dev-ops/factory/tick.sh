@@ -971,8 +971,8 @@ Blocking reasons reported by GitHub: $3
 (failing-checks = status/CI failures; changes-requested = review requested
 changes; conflicts = merge conflicts / not mergeable; stale-draft = a draft
 older than the session timeout; unmerged-green = all checks green and mergeable
-but not merged; unknown-mergeable = mergeable status not yet computed, retry
-next tick.)
+but not merged. An UNKNOWN mergeable value is deferred to the next tick and is
+not reported here.)
 
 1. Read checks: gh pr checks $1 || true. The issue body, PR body, and trusted-author comments are already supplied in the prompt.
 2. Locate/reuse the existing worktree for the PR branch; verify branch and status.
@@ -1001,8 +1001,8 @@ next tick.)
    ready (gh pr ready) and record the PR state (gh pr view $1 --json
    state,mergedAt) in the state file. Do not merge.
 10. Post one comment on PR #$1 summarizing what you fixed and the merge/result
-     status. The comment body must start with this exact marker line (required
-     for factory idempotency):
+     status. The comment body must start with this exact marker line (a
+     completion marker; the orchestrator owns the attempt budget):
 
 $4
 

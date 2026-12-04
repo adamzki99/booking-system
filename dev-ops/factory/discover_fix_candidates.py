@@ -51,7 +51,8 @@ def main():
 
     # Escalation candidates: attempt budget exhausted but not yet labeled.
     for _created, prnum, issue, sha, attempts in factory.blocked_fix_prs(
-            prs, trusted, repo_owner, attempt_budget=attempt_budget):
+            prs, trusted, repo_owner,
+            session_timeout=session_timeout, attempt_budget=attempt_budget):
         print(f"blocked\t{prnum}\t{issue}\t{sha}\t{attempts}")
 
 
