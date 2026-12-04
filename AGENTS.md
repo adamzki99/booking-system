@@ -61,7 +61,9 @@ Deployment-specific logic (for example, sauna rules) lives in a **stateless side
 - **Always make changes in a git worktree.** Create a dedicated git worktree for every change and do all edits, commits, and other modifications there.
 - **Only reading actions are allowed on the `main` branch.** You may inspect, search, and read files on `main`, but you must not create, edit, delete, stage, commit, or otherwise modify files there.
 - Do not check out feature branches in the primary repository checkout. Use `git worktree add ...` (or equivalent tooling) to work in a separate directory.
+- **Worktree directory:** place worktrees outside the primary checkout. Preferred location is `/tmp/opencode/<name>` (for example `/tmp/opencode/booking-system-<short-slug>`). A sibling directory such as `../booking-system-<name>` is also fine. The factory uses `FACTORY_WORKTREE` (default: sibling `../booking-system-factory-worktree`).
 - Before creating the worktree, fetch the latest changes from the remote and make sure the worktree is based on the latest version of the target branch (for example, fetch `origin` and create the worktree from `origin/main`).
+- **Running commands in the worktree:** shell calls do not keep `cd` state between invocations. Do not rely on `cd <worktree> && ...` in one call carrying over to the next. Instead, pass the worktree path as the shell `workdir` for each command, or use `git -C <worktree> ...`. When the worktree should become the session's primary working directory, move the session there (OpenCode: call `tools.opencode.session_move` via `execute` with `directory` set to the worktree path) before running further worktree-dependent commands.
 
 ### Changes are made through pull requests
 

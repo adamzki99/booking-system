@@ -404,6 +404,7 @@ succeeded.
    List every blocker before changing anything.
 2. Locate/reuse the existing worktree for the PR branch; verify branch and
    status. If missing, create it from the PR branch without discarding changes.
+   Run shell commands with `workdir` set to the worktree path (or `git -C <path>`); do not rely on `cd` persisting across shell calls.
 3. Conflicts: fetch and rebase onto the default branch. Resolve by
    understanding both sides; never blanket-accept one side. Re-run tests
    afterward and push with `--force-with-lease`.
