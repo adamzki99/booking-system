@@ -14,8 +14,8 @@
   },
   "dependencies": {
     "@solidjs/router": "^2.0.1",
-    "@solidjs/web": "2.0.3",
-    "solid-js": "2.0.3"
+    "@solidjs/web": "2.0.4",
+    "solid-js": "2.0.4"
   },
   "devDependencies": {
     "@solidjs/testing-library": "1.0.0-rc.2",
@@ -29,6 +29,6 @@
     "oxlint-tsgolint": "7.0.2008",
     "typescript": "^5.6.3",
     "vite": "^8.3.0",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
