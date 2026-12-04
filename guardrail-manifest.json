@@ -1,25 +1,25 @@
 {
-  "approved_at": "2026-12-04T14:22:24Z",
-  "approved_commit": "4021525df2394857ebbbf60e469b0f89bcca2a5f",
+  "approved_at": "2026-12-04T15:42:00Z",
+  "approved_commit": "93ef7adddba92f8b9b9a52a9a0d6931a6f6bf565",
   "entries": [
     {
       "mode": "100644",
-      "oid": "7e740ee5a4e30574893ba42ff6471b82d7d7f8ed",
+      "oid": "d7cce047ccf8fda730dd51f45e45aabe614af430",
       "path": ".opencode/agents/builder.md"
     },
     {
       "mode": "100644",
-      "oid": "d55920dbbaadeeb9e3447c15e4e8f8034d3900e1",
+      "oid": "e1dba3cf7f2da77c5a07e55baf36cf97533a6ce0",
       "path": ".opencode/agents/fixer.md"
     },
     {
       "mode": "100644",
-      "oid": "0d079bc3a8936eebdd94f75724d0476ac0aed18c",
+      "oid": "0e966469454bd3e02a4b465dbfa5a27c0477bd85",
       "path": ".opencode/agents/planner.md"
     },
     {
       "mode": "100644",
-      "oid": "195bda7085d0e7c17735a8447aeae7a512b36f90",
+      "oid": "238d3c00513c4acdcc73ea9074baf62dde0211fc",
       "path": ".opencode/agents/reviewer.md"
     },
     {
@@ -219,7 +219,7 @@
     },
     {
       "mode": "100644",
-      "oid": "91290b549a7e3fa00ec9854baa7b6446d797bcef",
+      "oid": "8cf68df93009301a34a1d972bf12ca9490149b44",
       "path": ".opencode/skills/frontend-design/.source"
     },
     {
@@ -229,12 +229,12 @@
     },
     {
       "mode": "100644",
-      "oid": "dd87cc4b544e338c7ee4a183decc2a59dc3c5c07",
+      "oid": "a3916e4bc25d35e5be70ec3dd08356ff34859f0e",
       "path": ".opencode/skills/frontend-design/SKILL.md"
     },
     {
       "mode": "100644",
-      "oid": "191325ff612898feb43d4779cde21bac2166a4e7",
+      "oid": "e4375414fed3baff23031ad6939e00257340cba0",
       "path": ".opencode/skills/implement/.source"
     },
     {
@@ -376,6 +376,16 @@
       "mode": "100644",
       "oid": "b430069fd016cff11560d0f2b95c63074736e5e4",
       "path": ".opencode/skills/pdf/scripts/fill_pdf_form_with_annotations.py"
+    },
+    {
+      "mode": "100644",
+      "oid": "8bf1caf560f1369e7faecffca02b83d85c4c5956",
+      "path": ".opencode/skills/playwright-e2e/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "430c0e490ca57bcaa8a73c8ecd44717d313ff70c",
+      "path": ".opencode/skills/playwright-e2e/SKILL.md"
     },
     {
       "mode": "100644",
@@ -554,7 +564,7 @@
     },
     {
       "mode": "100644",
-      "oid": "8b9f079af27a65c3582685a9ff96d8798c61c229",
+      "oid": "e8ff36119cfec27b77a35e3a51d0b1cf86c7930b",
       "path": ".opencode/skills/ui-mockup-alignment/SKILL.md"
     },
     {
@@ -589,47 +599,12 @@
     },
     {
       "mode": "100644",
-      "oid": "05c977db66c52c8b168c6dfb16cad00f300d1163",
-      "path": ".opencode/skills/webapp-testing/.source"
-    },
-    {
-      "mode": "100644",
-      "oid": "4f881c52d1f72f4cfb720e339e2d35c3058d01a9",
-      "path": ".opencode/skills/webapp-testing/LICENSE.txt"
-    },
-    {
-      "mode": "100644",
-      "oid": "4726215301db64a0cc4d41fc3219c61f37a30f4a",
-      "path": ".opencode/skills/webapp-testing/SKILL.md"
-    },
-    {
-      "mode": "100644",
-      "oid": "9329b5e232ed53d944bfe95e750070117d31b9ab",
-      "path": ".opencode/skills/webapp-testing/examples/console_logging.py"
-    },
-    {
-      "mode": "100644",
-      "oid": "917ba72f52421a1b324f93ae8e38af72010a87b9",
-      "path": ".opencode/skills/webapp-testing/examples/element_discovery.py"
-    },
-    {
-      "mode": "100644",
-      "oid": "90bbedcc08cdb345c74fb938ebad02c0baf56603",
-      "path": ".opencode/skills/webapp-testing/examples/static_html_automation.py"
-    },
-    {
-      "mode": "100755",
-      "oid": "431f2eba16b268b7f3e2ae4daae9db41c0289b6d",
-      "path": ".opencode/skills/webapp-testing/scripts/with_server.py"
-    },
-    {
-      "mode": "100644",
       "oid": "35239cfb07250059ecef5949cda14a46beb0737d",
       "path": "AGENTS.md"
     },
     {
       "mode": "100644",
-      "oid": "4657daafce9e4d1afb9e63e286107ac7c222b514",
+      "oid": "2c37c61e87400637c3c7ce6870ffd77d74de4964",
       "path": "opencode.jsonc"
     }
   ],
