@@ -3,12 +3,13 @@ FROM python:3.12-slim-bookworm
 
 ARG GH_VERSION=2.83.2
 ARG SUPERCRONIC_VERSION=v0.2.33
+ARG DOCKER_CLI_VERSION=27.5.1
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    bash ca-certificates curl docker-cli git jq openssh-client tini \
+    bash ca-certificates curl git jq openssh-client tini \
   && rm -rf /var/lib/apt/lists/*
 
 # GitHub CLI
@@ -24,6 +25,14 @@ RUN arch="$(dpkg --print-architecture)" \
   && case "$arch" in amd64) sc_arch=linux-amd64 ;; arm64) sc_arch=linux-arm64 ;; *) echo "unsupported arch: $arch" >&2; exit 1 ;; esac \
   && curl -fsSL "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-${sc_arch}" -o /usr/local/bin/supercronic \
   && chmod +x /usr/local/bin/supercronic
+
+# Docker CLI (talks to DinD sidecar)
+RUN arch="$(dpkg --print-architecture)" \
+  && case "$arch" in amd64) docker_arch=x86_64 ;; arm64) docker_arch=aarch64 ;; *) echo "unsupported arch: $arch" >&2; exit 1 ;; esac \
+  && curl -fsSL "https://download.docker.com/linux/static/stable/${docker_arch}/docker-${DOCKER_CLI_VERSION}.tgz" -o /tmp/docker.tgz \
+  && tar -xzf /tmp/docker.tgz -C /tmp \
+  && install -m 0755 /tmp/docker/docker /usr/local/bin/docker \
+  && rm -rf /tmp/docker.tgz /tmp/docker
 
 # OpenCode (used by worker sessions)
 ENV OPENCODE_INSTALL_DIR=/opt/opencode
