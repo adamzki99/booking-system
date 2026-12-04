@@ -4,6 +4,22 @@ The automation that turns GitHub issues into merged PRs.
 
 ## Set up a new factory host
 
+### Docker (recommended)
+
+Run the ticker as a long-running Docker container with Docker-in-Docker workers.
+Each plan/build/fix session runs in a disposable `--rm` worker container that
+clones the repo, pushes results to GitHub, and exits. See
+[`docker/README.md`](docker/README.md).
+
+```sh
+cd dev-ops/factory/docker
+cp .env.example .env
+# edit .env
+docker compose up -d --build
+```
+
+### Host install (legacy)
+
 Run the guided installer from a checkout of this repository:
 
 ```sh

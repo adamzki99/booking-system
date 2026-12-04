@@ -37,6 +37,11 @@ FACTORY_GITHUB_INSTALLATION_ID="${FACTORY_GITHUB_INSTALLATION_ID:-}"
 FACTORY_LOG_FILE="${FACTORY_LOG_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/factory/tick.jsonl}"
 FACTORY_ENV="${FACTORY_ENV:-dev}"
 FACTORY_CONTAINER_MODE="${FACTORY_CONTAINER_MODE:-1}"
+# Session runtime: host (local opencode), bwrap (host+bwrap, legacy), docker (disposable worker container via Docker/DinD).
+FACTORY_SESSION_RUNTIME="${FACTORY_SESSION_RUNTIME:-host}"
+FACTORY_WORKER_IMAGE="${FACTORY_WORKER_IMAGE:-booking-system-factory:latest}"
+FACTORY_DOCKER_NETWORK="${FACTORY_DOCKER_NETWORK:-}"
+FACTORY_WORKER_ENV_PASSTHROUGH="${FACTORY_WORKER_ENV_PASSTHROUGH:-OPENCODE_API_KEY,OPENAI_API_KEY,ANTHROPIC_API_KEY,GOOGLE_API_KEY,GEMINI_API_KEY,OPENROUTER_API_KEY,AZURE_OPENAI_API_KEY,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,AWS_REGION,OPENCODE_AUTH_JSON_B64,OPENCODE_CONFIG_JSON_B64}"
 FACTORY_CLAIM_TTL="${FACTORY_CLAIM_TTL:-7200}"
 FACTORY_CLAIM_DIR="${FACTORY_CLAIM_DIR:-/tmp/factory-claims}"
 FACTORY_GH_RETRIES="${FACTORY_GH_RETRIES:-3}"
@@ -1060,6 +1065,35 @@ start_egress_proxy() {
 }
 
 run_opencode() {
+  local model
+  model="$(normalize_model "$2")"
+
+  if [[ "$FACTORY_SESSION_RUNTIME" == "docker" ]]; then
+    local prompt_b64
+    prompt_b64="$(printf '%s' "$4" | base64 | tr -d '\n')"
+    local runner="$SCRIPT_DIR/docker/run-worker.sh"
+    if [[ ! -x "$runner" ]] && command -v factory-run-worker >/dev/null 2>&1; then
+      runner="$(command -v factory-run-worker)"
+    fi
+    [[ -x "$runner" ]] || { log "docker worker runner not found: $runner"; return 127; }
+    emit_event container_mode reason="docker-worker" image="$FACTORY_WORKER_IMAGE"
+    local rc=0
+    FACTORY_REPO="$FACTORY_REPO" \
+    FACTORY_KIND="${FACTORY_CURRENT_KIND:-unknown}" \
+    FACTORY_REF="${FACTORY_CURRENT_REF:-unknown}" \
+    FACTORY_PROMPT_B64="$prompt_b64" \
+    FACTORY_MODEL="$model" \
+    FACTORY_AGENT="${3:-}" \
+    FACTORY_TITLE="$1" \
+    FACTORY_SESSION_TIMEOUT="$FACTORY_SESSION_TIMEOUT" \
+    FACTORY_WORKER_IMAGE="$FACTORY_WORKER_IMAGE" \
+    FACTORY_DOCKER_NETWORK="$FACTORY_DOCKER_NETWORK" \
+    FACTORY_WORKER_ENV_PASSTHROUGH="$FACTORY_WORKER_ENV_PASSTHROUGH" \
+    "$runner"
+    rc=$?
+    return $rc
+  fi
+
   local sandbox=()
   local proxy_url=""
   if [[ "$FACTORY_CONTAINER_MODE" == "1" ]]; then
@@ -1104,8 +1138,6 @@ run_opencode() {
   else
     emit_event container_mode reason="host-explicit"
   fi
-  local model
-  model="$(normalize_model "$2")"
   local prompt_file
   mkdir -p "$FACTORY_SESSION_LOG_DIR" 2>/dev/null || true
   prompt_file="$(mktemp "$FACTORY_SESSION_LOG_DIR/factory-prompt-XXXXXX.txt" 2>/dev/null || mktemp /tmp/opencode/factory-prompt-XXXXXX.txt 2>/dev/null || echo "$FACTORY_SESSION_LOG_DIR/factory-prompt-$$.txt")"
@@ -1193,9 +1225,16 @@ record_token_refresh_failure() {
 start_session() { # $1 kind, $2 issue_id, $3 pr_number, $4 title, $5 model, $6 backup_model, $7 prompt, $8 tier_label, $9 area_labels
   local kind="$1" issue_id="$2" pr_number="$3" title="$4" model="$5" backup="$6" prompt="$7"
   # Fail before any session is started when the mandatory sandbox is missing.
-  if ! require_sandbox; then
+  # Docker runtime isolates sessions in disposable worker containers instead.
+  if [[ "$FACTORY_SESSION_RUNTIME" != "docker" ]] && ! require_sandbox; then
     return 1
   fi
+  if [[ "$FACTORY_SESSION_RUNTIME" == "docker" ]] && ! command -v docker >/dev/null 2>&1; then
+    log "docker session runtime requested but docker is unavailable"
+    return 1
+  fi
+  export FACTORY_CURRENT_KIND="$kind"
+  export FACTORY_CURRENT_REF="${issue_id:-$pr_number}"
   local tier_label="${8:-default}" area_labels="${9:-}"
   local ref="${issue_id:-$pr_number}"
   local agent=""

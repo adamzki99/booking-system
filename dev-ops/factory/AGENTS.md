@@ -21,6 +21,7 @@ Do not run `tick.sh` in a way that creates sessions, acquires claims, or mutates
 ## Conventions and invariants
 
 - **Isolated worktree:** factory automation must not modify the primary checkout. Tick operates from the configured factory worktree (`FACTORY_WORKTREE`).
+- **Disposable session runtime:** Docker mode (`FACTORY_SESSION_RUNTIME=docker`) runs plan/build/fix sessions in disposable `--rm` worker containers started by the ticker through Docker/DinD. Host mode remains supported. Keep both paths working and keep worker isolation intact.
 - **Idempotent ticks and claim safety:** preserve marker-based idempotency, claim/lease behavior, lock handling, and conflict semantics described in [`README.md`](README.md). Do not introduce duplicate or racy processing paths.
 - **Owner-approved gate:** only the repository owner applies the `owner approved` label; build selection must continue to require it. Factory code and prompts must not bypass this gate.
 - **No bypass of checks or protections:** do not disable tests, weaken gates, edit CI to bypass failures, or merge around required checks/protections/reviews.
@@ -31,6 +32,8 @@ Do not run `tick.sh` in a way that creates sessions, acquires claims, or mutates
 ## Canonical references
 
 - [`README.md`](README.md): authoritative factory documentation (invariants, CLI/env, claims/timeouts, failure handling, sandbox/runtime/log semantics, observability, security, cleanup).
+- [`docker/README.md`](docker/README.md): Docker/DinD ticker and disposable worker runtime.
+- [`docker/docker-compose.yml`](docker/docker-compose.yml), [`docker/Dockerfile`](docker/Dockerfile), [`docker/ticker-entrypoint.sh`](docker/ticker-entrypoint.sh), [`docker/worker-entrypoint.sh`](docker/worker-entrypoint.sh), [`docker/run-worker.sh`](docker/run-worker.sh): Docker runtime implementation.
 - [`tick.sh`](tick.sh): tick orchestrator.
 - [`models.yaml`](models.yaml): label-to-model mapping.
 - [`lib/factory.py`](lib/factory.py): validation, classification, event, and claim helpers.
