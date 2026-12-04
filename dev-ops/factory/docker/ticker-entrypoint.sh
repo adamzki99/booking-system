@@ -91,9 +91,8 @@ exec /bin/bash "$FACTORY_REPO_DIR/dev-ops/factory/tick.sh" ${FACTORY_TICK_ARGS}
 WRAP
 chmod 700 "$FACTORY_WORKDIR/run-tick.sh"
 
-printf '%s %s >> /proc/1/fd/1 2>&1\n' "$FACTORY_SCHEDULE" "$FACTORY_WORKDIR/run-tick.sh" > /etc/cron.d/factory-tick
-chmod 0644 /etc/cron.d/factory-tick
-crontab /etc/cron.d/factory-tick
+printf '%s %s\n' "$FACTORY_SCHEDULE" "$FACTORY_WORKDIR/run-tick.sh" > "$FACTORY_WORKDIR/crontab"
+chmod 0600 "$FACTORY_WORKDIR/crontab"
 
 log "ticker started (schedule: $FACTORY_SCHEDULE, runtime: $FACTORY_SESSION_RUNTIME, worker: $FACTORY_WORKER_IMAGE)"
 
@@ -102,4 +101,4 @@ if [[ "${FACTORY_RUN_ON_STARTUP:-1}" == "1" ]]; then
   "$FACTORY_WORKDIR/run-tick.sh" || log "startup tick exited with $?"
 fi
 
-exec cron -f
+exec supercronic "$FACTORY_WORKDIR/crontab"
