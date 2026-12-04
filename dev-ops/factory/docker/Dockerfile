@@ -49,7 +49,7 @@ RUN python3 -m pip install --no-cache-dir -r /tmp/factory-requirements.txt && rm
 COPY dev-ops/factory/docker/ticker-entrypoint.sh /usr/local/bin/factory-ticker-entrypoint
 COPY dev-ops/factory/docker/worker-entrypoint.sh /usr/local/bin/factory-worker-entrypoint
 COPY dev-ops/factory/docker/run-worker.sh /usr/local/bin/factory-run-worker
-RUN chmod +x /usr/local/bin/factory-ticker-entrypoint /usr/local/bin/factory-worker-entrypoint /usr/local/bin/factory-run-worker
+RUN chmod 755 /usr/local/bin/factory-ticker-entrypoint /usr/local/bin/factory-worker-entrypoint /usr/local/bin/factory-run-worker
 
 RUN useradd --create-home --uid 10001 --shell /bin/bash factory \
   && mkdir -p /var/lib/factory /tmp/factory-sessions /tmp/factory-claims \
