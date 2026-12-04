@@ -64,11 +64,10 @@ done
 docker info >/dev/null 2>&1 || { log "docker daemon unavailable"; exit 1; }
 
 # Ensure worker image is available to the Docker daemon (DinD).
+# Always rebuild when enabled so Dockerfile/script updates on origin/main take effect.
 if [[ "${FACTORY_BUILD_WORKER_IMAGE:-1}" == "1" ]]; then
-  if ! docker image inspect "$FACTORY_WORKER_IMAGE" >/dev/null 2>&1; then
-    log "building worker image $FACTORY_WORKER_IMAGE"
-    docker build -t "$FACTORY_WORKER_IMAGE" -f "$FACTORY_REPO_DIR/dev-ops/factory/docker/Dockerfile" "$FACTORY_REPO_DIR"
-  fi
+  log "building worker image $FACTORY_WORKER_IMAGE"
+  docker build -t "$FACTORY_WORKER_IMAGE" -f "$FACTORY_REPO_DIR/dev-ops/factory/docker/Dockerfile" "$FACTORY_REPO_DIR"
 fi
 
 run_tick() {
