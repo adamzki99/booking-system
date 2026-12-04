@@ -34,11 +34,12 @@ RUN arch="$(dpkg --print-architecture)" \
   && install -m 0755 /tmp/docker/docker /usr/local/bin/docker \
   && rm -rf /tmp/docker.tgz /tmp/docker
 
-# OpenCode (used by worker sessions)
+# OpenCode V2 (used by worker sessions)
 ENV OPENCODE_INSTALL_DIR=/opt/opencode
 RUN mkdir -p /opt/opencode/bin \
-  && curl -fsSL https://opencode.ai/install | bash || true \
-  && if [ -x /root/.opencode/bin/opencode ]; then cp /root/.opencode/bin/opencode /opt/opencode/bin/opencode; fi \
+  && curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path \
+  && install -m 0755 /root/.opencode/bin/opencode /opt/opencode/bin/opencode \
+  && /opt/opencode/bin/opencode --version \
   && chmod -R a+rX /opt/opencode
 ENV PATH="/opt/opencode/bin:${PATH}"
 

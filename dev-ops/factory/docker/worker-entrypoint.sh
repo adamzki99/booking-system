@@ -13,6 +13,9 @@ die() { printf '[factory-worker] ERROR: %s\n' "$*" >&2; exit 1; }
 WORKDIR="${FACTORY_WORKDIR:-/tmp/factory-work}"
 mkdir -p "$WORKDIR" /tmp/opencode
 
+export GIT_TERMINAL_PROMPT=0
+export GIT_LFS_SKIP_SMUDGE=1
+
 # GitHub auth (token is provided by ticker; never print it)
 if [[ -n "${GH_TOKEN:-}" ]]; then
   export GITHUB_TOKEN="$GH_TOKEN"
@@ -43,16 +46,13 @@ if [[ -n "${GH_TOKEN:-}" ]]; then
 else
   clone_url="$REPO_URL"
 fi
-git clone --quiet "$clone_url" "$WORKDIR/repo"
+git clone --quiet --no-tags "$clone_url" "$WORKDIR/repo"
 cd "$WORKDIR/repo"
 
 # Ensure origin uses token for pushes by agent/git commands.
 if [[ -n "${GH_TOKEN:-}" ]]; then
   git remote set-url origin "$clone_url"
 fi
-
-# Avoid leaking token in git output later.
-export GIT_TERMINAL_PROMPT=0
 
 PROMPT_FILE="$WORKDIR/prompt.txt"
 printf '%s' "$FACTORY_PROMPT_B64" | base64 -d > "$PROMPT_FILE"
