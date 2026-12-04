@@ -853,7 +853,9 @@ $PLAN_MARKER
    large, also add the heavy-build-task label. Never add the
    "$APPROVED_LABEL" label - only the repository owner applies it.
 
-Do not modify any code or files.
+Do not modify any code or files. Use the skills listed in the Skills section
+of .opencode/agents/planner.md; there is no user to ask, so put open
+questions in the plan and label the issue needs-info.
 
 If a follow-up issue must be filed, use the /create-github-issue command
 (see .opencode/commands/create-github-issue.md) rather than ad hoc
@@ -865,32 +867,16 @@ EOF
 build_prompt() { # $1 issue number
   cat << EOF
 You are the builder agent of this software factory. Implement GitHub issue
-#$1 and land it on the base branch. Follow the builder agent workflow in
-.opencode/agents/builder.md (single owner of the issue-to-merged-PR lifecycle).
+#$1 and take it to a reviewed, ready-for-review pull request. Follow the
+builder agent workflow in .opencode/agents/builder.md (single owner of the
+issue-to-PR lifecycle). You do not merge: a human (or GitHub auto-merge, when
+enabled) merges after this session.
 
-Load and follow these OpenCode skills (use the skill tool) as they apply:
-- \`implement\` - build the issue from its spec/plan.
-- \`tdd\` - drive red-green-refactor when the project has tests.
-- \`code-review\` - review changes before landing when available.
-- \`diagnosing-bugs\` - use for hard bugs or performance regressions.
-- \`domain-modeling\` - use when changing domain terminology, CQRS/event-sourced
-  models, or project glossary/ADR-worthy decisions.
-- \`frontend-design\` / \`webapp-testing\` - use for \`product/frontend-solid/\` UI
-  work and Playwright/browser verification when relevant.
-- \`pr\` - when opening the pull request, write the PR body in that format
-  (Summary, Evidence, Merge Danger). Include \`Closes #$1\` in the body.
-- \`caveman\` - concise reporting style for issue/PR summaries and comments where
-  appropriate.
-- \`investigate-first\`, \`lean-build\`, \`surgical-patch\`, \`safe-refactor\`,
-  \`migration\`, \`verify-and-stop\` - work-pattern skills; apply only when
-  relevant (investigate before changing, minimal build, targeted edits, safe
-  refactors, migrations, stop after verification).
-- \`caveman-commit\`, \`caveman-review\`, \`caveman-compress\` - concise commit
-  messages, PR review, and context compression; use when drafting commits/PR
-  bodies or compressing context.
-
-Apply the skills above conditionally based on the issue; do not force them on
-every issue. If a follow-up issue must be filed, use the
+Use the skills listed in the Skills section of .opencode/agents/builder.md,
+under its factory overrides; your permissions allow only those skills. Apply
+them based on the issue; do not force them on every issue.
+If a follow-up issue must be filed, report it as a blocker
+or in the PR body; the planner files follow-ups with the
 \`/create-github-issue\` command (see
 \`.opencode/commands/create-github-issue.md\`) rather than ad hoc
 gh issue create, so the body follows the agentic template and passes
@@ -925,18 +911,19 @@ conflict):
    locally, commit and push, wait for CI. Retry at most 3 cycles. Never disable
    tests, weaken gates, edit CI config to bypass failures, or make unrelated changes.
    If unfixable, document root cause and report blocker.
-9. Readiness and merge: verify all required checks passed, acceptance criteria
-   met, no blockers/unrelated changes, reviews/protection satisfied, PR
-   mergeable, no conflicts. If all pass, transition draft to ready if required
-   (gh pr ready), verify again, attempt merge using repo strategy, then verify
-   actual merge via gh pr view --json state,mergedAt. Record final status.
-   If blocked, do not bypass; report the blocking condition and leave PR for
-   human intervention. Distinguish attempt from successful merge.
-10. On successful merge: remove worktree and branch only after GitHub confirms
-     merge and no uncommitted changes remain. On failure/interruption: retain
-     worktree and report path.
-11. Post one comment on the issue summarizing what was merged. The comment
-     body must start with this exact marker line:
+9. Review and readiness: run the reviewer subagent and fix its blocker and
+   major findings (at most two review rounds, see builder.md section 8b).
+   Then verify all required checks passed, acceptance criteria met, no
+   blockers/unrelated changes, reviewer APPROVE, PR mergeable, no conflicts.
+   If all pass, mark the PR ready (gh pr ready) and record the PR state
+   (gh pr view --json state,mergedAt). Do not merge: gh pr merge is denied.
+   If blocked, do not bypass; report the blocking condition and leave the PR
+   in draft for human intervention.
+10. Retain the worktree and report its path. Do not remove the worktree or
+     branch; the PR is merged after this session.
+11. Only if gh pr view --json state shows MERGED, post one comment on the
+     issue summarizing what was merged. Otherwise post nothing with this
+     marker. The comment body must start with this exact marker line:
 
 $BUILD_MARKER
 EOF
@@ -967,18 +954,18 @@ changes; conflicts = merge conflicts / not mergeable.)
    the PR and stop rather than guessing.
 6. Push fixes to the PR branch. Watch CI: gh pr checks $1 --watch. Wait for
    ALL required checks and security analyses (Backend CI, Security, Semgrep)
-   to complete and pass. Do NOT merge until every check is green, security
-   analysis clean, PR mergeable, and no requested changes.
+   to complete and pass. Do not merge at any point: gh pr merge is denied
+   for factory agents.
 7. CI remediation retry limit: 3 cycles. Never disable tests, weaken quality
    gates, modify CI config to bypass failures, or make unrelated changes.
 8. Readiness: verify required checks, acceptance criteria, no blockers, reviews/
    protection, mergeability, no conflicts. If blocked by reviews, protection,
    permissions, conflicts, or policy: do not bypass; report the blocking
    condition and leave the PR for human intervention.
-9. If eligible, transition draft to ready if required (gh pr ready), verify
-   again, attempt merge using repo strategy, and verify actual merge via
-   gh pr view $1 --json state,mergedAt. Record final status in state file.
-   Distinguish attempt from successfully merged PR.
+9. If you changed code, run the reviewer subagent and fix its blocker and
+   major findings (at most two review rounds). If eligible, mark the PR
+   ready (gh pr ready) and record the PR state (gh pr view $1 --json
+   state,mergedAt) in the state file. Do not merge.
 10. Post one comment on PR #$1 summarizing what you fixed and the merge/result
      status. The comment body must start with this exact marker line (required
      for factory idempotency):

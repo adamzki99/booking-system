@@ -45,6 +45,24 @@ for s in data.get("skills") or []:
 PYEOF
 }
 
+# AGENTS.md forbids em-dashes (U+2014) anywhere in the repository, and
+# upstream skills use them. Replace them in every text file of a fetched skill:
+# " - " between words, "-" elsewhere.
+scrub_em_dashes() { # $1 skill dir
+  python3 - "$1" << 'PYEOF'
+import pathlib, sys
+for p in pathlib.Path(sys.argv[1]).rglob("*"):
+    if not p.is_file():
+        continue
+    try:
+        text = p.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        continue
+    if "\u2014" in text:
+        p.write_text(text.replace(" \u2014 ", " - ").replace("\u2014", "-"), encoding="utf-8")
+PYEOF
+}
+
 # Sparse-fetch one skill directory from a remote git repo.
 fetch_skill() { # $1 repo, $2 path, $3 ref, $4 dest
   local repo="$1" path="$2" ref="$3" dest="$4" tmp
@@ -62,6 +80,7 @@ fetch_skill() { # $1 repo, $2 path, $3 ref, $4 dest
   mkdir -p "$dest" || { rm -rf "$tmp"; return 1; }
   cp -r "$tmp/$path/." "$dest/" || { rm -rf "$tmp"; return 1; }
   rm -rf "$tmp"
+  scrub_em_dashes "$dest"
 }
 
 # Copy one repository-owned skill directory without using the network.

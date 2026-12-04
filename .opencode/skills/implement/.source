@@ -1,3 +1,1 @@
-repo: https://github.com/mattpocock/skills.git
-path: skills/engineering/implement
-ref: default
+local_path: dev-ops/skills/implement

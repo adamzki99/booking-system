@@ -16,9 +16,14 @@ When working in this repository:
 - **Keep boundaries clear:** deployment-specific branding/copy/assets belong in `projects/<name>/`; reusable visual patterns belong in generic frontend code/theme only when useful across deployments.
 - If no relevant mockup/design reference is supplied, you may make deliberate, intentional visual choices that fit the product and existing design language (do not default to unrelated template aesthetics).
 
-For the sauna deployment, canonical normal-user mockups are:
+For the sauna deployment, the normal-user mockups are expected at:
 - `projects/sauna/docs/mocks/sauna_booking_website_normal_user_mock_desktop.html`
 - `projects/sauna/docs/mocks/sauna_booking_website_normal_user_mock_mobile.html`
+
+These files are not in this repository today (`projects/` holds only the
+deployment index). If a task depends on a mockup that is missing, say so (in
+the PR when there is one), follow `product/frontend-solid/AGENTS.md` and the
+existing theme, and do not invent the mockup's content.
 
 ## General design guidance (when no conflicting mockup/reference applies)
 
