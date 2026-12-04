@@ -442,6 +442,10 @@ relevant tests. Avoid unrelated changes and scope creep.
    `git -C <path> branch --show-current`).
 6. Avoid naming collisions. Never discard unrelated user changes.
 7. Keep all implementation changes isolated to the dedicated worktree.
+8. Run shell commands against the worktree by setting shell `workdir` to the
+   worktree path (or by using `git -C <path> ...`). Do not rely on `cd`
+   persisting across shell calls. If the session should operate from the
+   worktree, move the session to it before further worktree-dependent commands.
 
 Post-merge/interruption:
 - On successful merge: remove the worktree and feature branch only after GitHub
