@@ -408,10 +408,35 @@ def pr_is_trusted(pr, trusted, repo_owner):
 # ---------------------------------------------------------------------------
 
 BLOCKED_LABEL = "factory-blocked"
+BLOCKED_MARKER = "factory:blocked"
 ATTEMPT_MARKER = "factory:attempt"
 FIX_PR_MARKER = "factory:fix-pr"
 DEFAULT_ATTEMPT_BUDGET = 3
 DEFAULT_SESSION_TIMEOUT = 3600
+
+
+def _env_int(name, default):
+    """Read a non-negative integer environment value, falling back safely."""
+    try:
+        value = int(os.environ.get(name, ""))
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 0 else default
+
+
+def _blocked_reset_hint(body):
+    """Return True for the escalation summary that starts a fresh budget.
+
+    The orchestrator posts this summary after applying the blocked label. It
+    stays on the PR after a human removes the label, so later attempts are
+    counted from that point instead of keeping the PR permanently blocked.
+    """
+    text = (body or "").lower()
+    if BLOCKED_MARKER in text or BLOCKED_LABEL in text:
+        return True
+    return "attempt" in text and (
+        "blocked" in text or "exhaust" in text or "budget" in text
+    )
 
 
 def parse_iso_datetime(value):
@@ -437,6 +462,8 @@ def parse_iso_datetime(value):
 def _now_aware(now):
     if now is None:
         return datetime.datetime.now(datetime.timezone.utc)
+    if isinstance(now, (int, float)):
+        return datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
     if isinstance(now, str):
         parsed = parse_iso_datetime(now)
         return parsed if parsed is not None else datetime.datetime.now(datetime.timezone.utc)
@@ -472,14 +499,26 @@ def count_attempt_markers(comments):
     so those are the authoritative attempt count. Legacy factory:fix-pr markers
     (posted by the fixer) are counted only while no attempt marker exists yet,
     for PRs created before the orchestrator started posting attempt markers.
+
+    A blocked-escalation summary resets the count. The summary remains after a
+    human removes the factory-blocked label, which is the signal that the
+    budget should start over instead of blocking the PR forever.
     """
+    ordered = list(comments or [])
+    if ordered and all(
+        isinstance(comment, dict) and comment.get("createdAt") for comment in ordered
+    ):
+        ordered.sort(key=lambda comment: comment.get("createdAt") or "")
     attempts = 0
     legacy = 0
-    for comment in comments or []:
+    for comment in ordered:
         if not isinstance(comment, dict):
             continue
         body = comment.get("body") or ""
-        if ATTEMPT_MARKER in body:
+        if _blocked_reset_hint(body):
+            attempts = 0
+            legacy = 0
+        elif ATTEMPT_MARKER in body:
             attempts += 1
         elif FIX_PR_MARKER in body:
             legacy += 1
@@ -556,8 +595,8 @@ def _fix_pr_reasons(pr, session_timeout, now=None):
 
 
 def fix_candidates_from_prs(prs, trusted, repo_owner,
-                            session_timeout=DEFAULT_SESSION_TIMEOUT,
-                            attempt_budget=DEFAULT_ATTEMPT_BUDGET,
+                            session_timeout=None,
+                            attempt_budget=None,
                             now=None):
     """Return fix candidate rows for trusted same-repo factory PRs.
 
@@ -565,7 +604,15 @@ def fix_candidates_from_prs(prs, trusted, repo_owner,
     carry the factory-blocked label, have exhausted their attempt budget, or
     have no blocking reason are excluded. Fresh drafts (younger than the
     session timeout) are excluded; stale drafts yield the stale-draft reason.
+
+    ``session_timeout`` and ``attempt_budget`` default to the effective
+    FACTORY_SESSION_TIMEOUT / FACTORY_ATTEMPT_BUDGET values when omitted, so
+    callers that only pass the GitHub data still honour the factory settings.
     """
+    if session_timeout is None:
+        session_timeout = _env_int("FACTORY_SESSION_TIMEOUT", DEFAULT_SESSION_TIMEOUT)
+    if attempt_budget is None:
+        attempt_budget = _env_int("FACTORY_ATTEMPT_BUDGET", DEFAULT_ATTEMPT_BUDGET)
     rows = []
     for pr, issue, sha, created in _iter_fix_prs(prs, trusted, repo_owner):
         if has_pr_label(pr, BLOCKED_LABEL):
@@ -584,12 +631,15 @@ def fix_candidates_from_prs(prs, trusted, repo_owner,
 
 
 def blocked_fix_prs(prs, trusted, repo_owner,
-                    attempt_budget=DEFAULT_ATTEMPT_BUDGET):
+                    attempt_budget=None):
     """Return PRs whose attempt budget is exhausted and need escalation.
 
     Each row is (createdAt, number, issue, sha, attempts). PRs already carrying
     the factory-blocked label are excluded (they are already blocked).
+    ``attempt_budget`` defaults to FACTORY_ATTEMPT_BUDGET when omitted.
     """
+    if attempt_budget is None:
+        attempt_budget = _env_int("FACTORY_ATTEMPT_BUDGET", DEFAULT_ATTEMPT_BUDGET)
     blocked = []
     for pr, issue, sha, created in _iter_fix_prs(prs, trusted, repo_owner):
         if has_pr_label(pr, BLOCKED_LABEL):

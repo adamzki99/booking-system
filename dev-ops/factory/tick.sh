@@ -101,6 +101,7 @@ Options:
 
 Environment (key):
   FACTORY_LOG_FILE, FACTORY_ENV, FACTORY_CONTAINER_MODE, FACTORY_SESSION_TIMEOUT,
+  FACTORY_ATTEMPT_BUDGET,
   FACTORY_SANDBOX_RUNTIME, FACTORY_OPENCODE_CONFIG_DIR, FACTORY_EGRESS_PROXY_PORT,
   FACTORY_EGRESS_ALLOWLIST, FACTORY_OPENCODE_ENDPOINT_HOSTS,
   FACTORY_CLAIM_TTL, FACTORY_CLAIM_DIR, FACTORY_GH_RETRIES,
@@ -323,6 +324,9 @@ python3 -c 'import yaml' 2>/dev/null || die "PyYAML is required (pip install pyy
 mint_factory_github_token || die "could not mint factory GitHub App token"
 FACTORY_REPO="$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null || echo unknown)"
 export FACTORY_LOGIN FACTORY_TRUSTED_LOGINS
+# Discovery helpers read these from the environment so the effective values
+# (including defaults) apply to fix-candidate classification and escalation.
+export FACTORY_SESSION_TIMEOUT FACTORY_ATTEMPT_BUDGET
 
 # Discovery and prompt context trust the configured logins plus the factory
 # identity. An empty result is deliberate: no issue, PR, or comment is trusted.
@@ -729,8 +733,12 @@ escalate_blocked_pr() { # $1 pr_number, $2 issue_number, $3 sha, $4 attempts
     return 0
   fi
   emit_event pr_blocked pr="$pr" issue="$issue" head_sha="$sha" attempts="$attempts"
+  # The marker line lets discovery reset the attempt budget after a human
+  # removes the label. Without it, the old attempt markers would immediately
+  # block the PR again.
   if ! gh_run_capture "blocked_pr_comment" gh pr comment "$pr" \
-      --body "Factory fix attempts for this PR are exhausted (${attempts} attempts). The ${BLOCKED_LABEL} label has been applied. A human must review the PR and remove that label to let the factory retry."; then
+      --body "<!-- factory:blocked:${sha} -->
+Factory fix attempts for this PR are exhausted (${attempts} attempts). The ${BLOCKED_LABEL} label has been applied. A human must review the PR and remove that label to let the factory retry."; then
     log "could not post blocked summary to PR #$pr"
   fi
 }
@@ -1892,6 +1900,10 @@ $context" "${tier_label:-default}" "" || TICK_RC=1
 fix_count=0
 fix_failures=0
 if [[ "$MAX_FIX_SESSIONS" -gt 0 ]]; then
+  # Keep the escalation label available even before the first blocked PR.
+  if [[ "$DRY_RUN" != 1 ]]; then
+    ensure_blocked_label
+  fi
   fix_candidates_output=""
   fix_err="$(mktemp)"
   for attempt in $(seq 1 "$FACTORY_GH_RETRIES"); do

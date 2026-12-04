@@ -188,7 +188,8 @@ Then `command -v gopls typescript-language-server` prints:
        each fix session the orchestrator posts a `factory:attempt` marker so
        failed sessions count; after `FACTORY_ATTEMPT_BUDGET` attempts
        (default 3) the PR is escalated with the `factory-blocked` label and a
-       summary comment, then skipped until a human removes the label. Up to
+       summary comment, then skipped until a human removes the label (removal
+       resets the attempt budget). Up to
        `--max-fix-sessions` / `FACTORY_MAX_FIX_SESSIONS` per tick (default: 1).
        Fix execution is serialized per tick to avoid shared-worktree races.
      - **one building session** - for the highest-priority `owner approved`
@@ -219,8 +220,11 @@ created. The system owner steers the project by interacting with issues only.
   orchestrator before each session; the fixer additionally posts a
   `<!-- factory:fix-pr:<sha>:<reasons> -->` completion marker. A PR whose
   attempt budget is exhausted is escalated with the `factory-blocked` label and
-  a summary comment, and is skipped until a human removes the label. Plan
-  markers count only when their comment author matches `FACTORY_LOGIN`; an
+  a summary comment, and is skipped until a human removes the label. The
+  summary starts with `<!-- factory:blocked:<sha> -->`; it remains after the
+  label is removed and resets the attempt budget, so removing the label makes
+  the PR a candidate again. Plan markers count only when their comment author
+  matches `FACTORY_LOGIN`; an
   unset `FACTORY_LOGIN` trusts no plan marker. Login comparisons treat the REST
   `[bot]` suffix and the GraphQL bare slug as the same identity.
 - **Owner-approved gate is respected.** Only the repository owner applies

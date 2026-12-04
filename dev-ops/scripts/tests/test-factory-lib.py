@@ -208,13 +208,36 @@ def test_fix_candidates_blocked_after_attempt_budget():
 
 
 def test_fix_candidates_blocked_label_skips_and_removal_restores():
-    pr = _fix_pr(1, mergeable="CONFLICTING", labels=[{"name": "factory-blocked"}])
-    assert factory.fix_candidates_from_prs([pr], {"owner"}, "owner") == []
-    assert factory.blocked_fix_prs([pr], {"owner"}, "owner") == []
-    pr_cleared = _fix_pr(1, mergeable="CONFLICTING")
-    rows = factory.fix_candidates_from_prs([pr_cleared], {"owner"}, "owner")
+    comments = [{"body": f"<!-- factory:attempt:sha-1:conflicts:{i} -->"} for i in range(3)]
+    comments.append({"body": "<!-- factory:blocked:sha-1 -->\nFactory fix attempts for this PR are exhausted (3 attempts). The factory-blocked label has been applied."})
+    blocked_pr = _fix_pr(1, mergeable="CONFLICTING", comments=comments,
+                         labels=[{"name": "factory-blocked"}])
+    assert factory.fix_candidates_from_prs([blocked_pr], {"owner"}, "owner") == []
+    assert factory.blocked_fix_prs([blocked_pr], {"owner"}, "owner") == []
+
+    # A human removes the label; the escalation summary remains and starts a
+    # fresh attempt budget instead of re-blocking immediately.
+    cleared_pr = _fix_pr(1, mergeable="CONFLICTING", comments=comments)
+    rows = factory.fix_candidates_from_prs([cleared_pr], {"owner"}, "owner")
     assert len(rows) == 1
     assert "conflicts" in rows[0][4]
+    assert factory.blocked_fix_prs([cleared_pr], {"owner"}, "owner") == []
+
+
+def test_fix_candidates_use_env_defaults(monkeypatch):
+    import datetime
+    monkeypatch.setenv("FACTORY_SESSION_TIMEOUT", "60")
+    monkeypatch.setenv("FACTORY_ATTEMPT_BUDGET", "2")
+    now = datetime.datetime(2026, 1, 1, 0, 2, 0, tzinfo=datetime.timezone.utc)
+    draft = _fix_pr(1, isDraft=True, createdAt="2026-01-01T00:00:00Z")
+    rows = factory.fix_candidates_from_prs([draft], {"owner"}, "owner", now=now)
+    assert len(rows) == 1
+    assert "stale-draft" in rows[0][4]
+
+    comments = [{"body": f"<!-- factory:attempt:sha-2:conflicts:{i} -->"} for i in range(2)]
+    pr = _fix_pr(2, mergeable="CONFLICTING", comments=comments)
+    assert factory.fix_candidates_from_prs([pr], {"owner"}, "owner") == []
+    assert len(factory.blocked_fix_prs([pr], {"owner"}, "owner")) == 1
 
 
 def test_count_attempt_markers():
@@ -227,6 +250,17 @@ def test_count_attempt_markers():
     assert factory.count_attempt_markers(comments) == 2
     assert factory.count_attempt_markers([]) == 0
     assert factory.count_attempt_markers([{"body": "<!-- factory:fix-pr:sha:conflicts -->"}]) == 1
+
+
+def test_count_attempt_markers_resets_after_blocked_summary():
+    comments = [
+        {"body": "<!-- factory:attempt:sha:conflicts -->"},
+        {"body": "<!-- factory:attempt:sha:conflicts -->"},
+        {"body": "<!-- factory:attempt:sha:conflicts -->"},
+        {"body": "<!-- factory:blocked:sha -->\nFactory fix attempts are exhausted (3 attempts)."},
+        {"body": "<!-- factory:attempt:sha:conflicts -->"},
+    ]
+    assert factory.count_attempt_markers(comments) == 1
 
 
 def test_filter_trusted_issues_fails_closed():
