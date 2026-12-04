@@ -199,7 +199,7 @@ succeeded.
 1. Inspect the PR and issue: `gh pr view <n> --json state,isDraft,mergeable,mergeStateStatus,headRefName`
    and `gh pr checks <n>`. The issue body, PR body, and trusted-author
    comments (including review comments) are already supplied in the prompt;
-   `gh pr view --comments` and `gh api` are denied.
+   fetching PR comments via `gh pr view` and raw `gh api` calls are denied.
    List every blocker before changing anything.
 2. Locate/reuse the existing worktree for the PR branch; verify branch and
    status. If missing, create it from the PR branch without discarding changes.

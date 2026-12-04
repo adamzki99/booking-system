@@ -38,6 +38,8 @@ eggs/
 .eggs/
 lib/
 lib64/
+!dev-ops/factory/lib/
+!dev-ops/factory/lib/**
 parts/
 sdist/
 var/
