@@ -17,6 +17,7 @@ MODELS_CONFIG="${MODELS_CONFIG:-$SCRIPT_DIR/models.yaml}"
 APPROVED_LABEL="owner approved"
 PLAN_MARKER='<!-- factory:plan -->'
 BUILD_MARKER='<!-- factory:build -->'
+BLOCKED_LABEL="factory-blocked"
 DRY_RUN=0
 RECONCILE_IN_DRY_RUN=0
 TICK_RC=0
@@ -46,6 +47,7 @@ FACTORY_CLAIM_TTL="${FACTORY_CLAIM_TTL:-7200}"
 FACTORY_CLAIM_DIR="${FACTORY_CLAIM_DIR:-/tmp/factory-claims}"
 FACTORY_GH_RETRIES="${FACTORY_GH_RETRIES:-3}"
 FACTORY_SESSION_TIMEOUT="${FACTORY_SESSION_TIMEOUT:-3600}"
+FACTORY_ATTEMPT_BUDGET="${FACTORY_ATTEMPT_BUDGET:-3}"
 FACTORY_SESSION_LOG_DIR="${FACTORY_SESSION_LOG_DIR:-/tmp/opencode}"
 FACTORY_LOG_SESSION_OUTPUT="${FACTORY_LOG_SESSION_OUTPUT:-tail}"
 FACTORY_PRESERVE_SESSION_LOGS="${FACTORY_PRESERVE_SESSION_LOGS:-on-failure}" # always|on-failure|never
@@ -306,6 +308,7 @@ esac
 [[ "$FACTORY_GH_RETRIES" =~ ^[0-9]+$ && "$FACTORY_GH_RETRIES" -ge 1 ]] || die "invalid FACTORY_GH_RETRIES: $FACTORY_GH_RETRIES"
 [[ "$FACTORY_CLAIM_TTL" =~ ^[0-9]+$ ]] || die "invalid FACTORY_CLAIM_TTL: $FACTORY_CLAIM_TTL"
 [[ "$FACTORY_SESSION_TIMEOUT" =~ ^[0-9]+$ ]] || die "invalid FACTORY_SESSION_TIMEOUT: $FACTORY_SESSION_TIMEOUT"
+[[ "$FACTORY_ATTEMPT_BUDGET" =~ ^[0-9]+$ && "$FACTORY_ATTEMPT_BUDGET" -ge 1 ]] || die "invalid FACTORY_ATTEMPT_BUDGET: $FACTORY_ATTEMPT_BUDGET"
 case "$FACTORY_LOG_SESSION_OUTPUT" in tail|metadata) ;; *) die "invalid FACTORY_LOG_SESSION_OUTPUT: $FACTORY_LOG_SESSION_OUTPUT" ;; esac
 case "$FACTORY_PRESERVE_SESSION_LOGS" in always|on-failure|never) ;; *) die "invalid FACTORY_PRESERVE_SESSION_LOGS: $FACTORY_PRESERVE_SESSION_LOGS" ;; esac
 
@@ -700,16 +703,36 @@ print("true" if factory.has_marker_comments(payload.get("comments", []), sys.arg
   [[ "$found" == "true" ]]
 }
 
-has_pr_marker() {
-  local marker_json
-  marker_json="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$2")"
-  if ! gh_run_capture "has_pr_marker" gh pr view "$1" --json comments \
-    --jq "[.comments[].body | contains($marker_json)] | any"; then
-    case "${GH_CATEGORY:-}" in auth|permission|rate_limit|transient) INFRA_FAILURE=1 ;; esac
-    echo "false"
+# Post a factory:attempt marker before a fix session so failed sessions count
+# against the attempt budget even when the agent dies before posting anything.
+# Best-effort: a failed marker post must not block the session.
+post_attempt_marker() { # $1 pr_number, $2 sha, $3 reasons
+  gh_run_capture "attempt_marker" gh pr comment "$1" \
+    --body "<!-- factory:attempt:${2}:${3} -->" || true
+}
+
+# Ensure the factory-blocked label exists (idempotent, best-effort).
+ensure_blocked_label() {
+  gh_run_capture "blocked_label" gh label create "$BLOCKED_LABEL" \
+    --color "B60205" \
+    --description "Factory fix attempts exhausted; remove to retry" \
+    --force || true
+}
+
+# Escalate a PR whose attempt budget is exhausted: apply the factory-blocked
+# label and post a summary comment. Idempotent via the label check in discovery.
+escalate_blocked_pr() { # $1 pr_number, $2 issue_number, $3 sha, $4 attempts
+  local pr="$1" issue="$2" sha="$3" attempts="$4"
+  ensure_blocked_label
+  if ! gh_run_capture "blocked_pr_label" gh pr edit "$pr" --add-label "$BLOCKED_LABEL"; then
+    log "could not apply $BLOCKED_LABEL to PR #$pr; skipping escalation"
     return 0
   fi
-  printf '%s\n' "${GH_OUT:-false}"
+  emit_event pr_blocked pr="$pr" issue="$issue" head_sha="$sha" attempts="$attempts"
+  if ! gh_run_capture "blocked_pr_comment" gh pr comment "$pr" \
+      --body "Factory fix attempts for this PR are exhausted (${attempts} attempts). The ${BLOCKED_LABEL} label has been applied. A human must review the PR and remove that label to let the factory retry."; then
+    log "could not post blocked summary to PR #$pr"
+  fi
 }
 
 issue_labels() {
@@ -938,7 +961,10 @@ than duplicating logic.
 
 Blocking reasons reported by GitHub: $3
 (failing-checks = status/CI failures; changes-requested = review requested
-changes; conflicts = merge conflicts / not mergeable.)
+changes; conflicts = merge conflicts / not mergeable; stale-draft = a draft
+older than the session timeout; unmerged-green = all checks green and mergeable
+but not merged; unknown-mergeable = mergeable status not yet computed, retry
+next tick.)
 
 1. Read checks: gh pr checks $1 || true. The issue body, PR body, and trusted-author comments are already supplied in the prompt.
 2. Locate/reuse the existing worktree for the PR branch; verify branch and status.
@@ -1885,14 +1911,21 @@ if [[ "$MAX_FIX_SESSIONS" -gt 0 ]]; then
     cat "$fix_err" >&2
   fi
   rm -f "$fix_err"
+  # Split discovery output into fix candidates and blocked (escalation) PRs.
+  blocked_prs_output="$(printf '%s\n' "$fix_candidates_output" | grep '^blocked' || true)"
+  fix_candidates_output="$(printf '%s\n' "$fix_candidates_output" | grep -v '^blocked' || true)"
+  while IFS=$'\t' read -r _b blocked_pr blocked_issue blocked_sha blocked_attempts; do
+    [[ -z "$blocked_pr" ]] && continue
+    if [[ "$DRY_RUN" == 1 ]]; then
+      log "dry-run: would escalate PR #$blocked_pr ($blocked_attempts attempts) with $BLOCKED_LABEL"
+      emit_event dry_run kind="block" pr="$blocked_pr" issue="$blocked_issue"
+    else
+      escalate_blocked_pr "$blocked_pr" "$blocked_issue" "$blocked_sha" "$blocked_attempts"
+    fi
+  done <<< "$blocked_prs_output"
   while IFS=$'\t' read -r pr_number issue_number head_sha reasons marker; do
     [[ -z "$pr_number" ]] && continue
     [[ "$fix_count" -ge "$MAX_FIX_SESSIONS" ]] && break
-    if [[ "$(has_pr_marker "$pr_number" "$marker")" == "true" ]]; then
-      log "PR #$pr_number already attempted for head $head_sha ($reasons); skipping"
-      emit_event marker_skip pr="$pr_number" reason="already attempted"
-      continue
-    fi
     if [[ "$(has_marker "$issue_number" "$BUILD_MARKER")" == "true" ]]; then
       log "issue #$issue_number already built; skipping fix for PR #$pr_number"
       emit_event marker_skip issue="$issue_number" pr="$pr_number" reason="already built"
@@ -1975,6 +2008,7 @@ print(("true" if trusted else "false") + "\t" + (pr.get("headRefOid") or ""))
         release_claim "$claim_dir"
         continue
       fi
+      post_attempt_marker "$pr_number" "$head_sha" "$reasons"
       emit_event issue.assigned issue_id="$issue_number" pr_number="$pr_number" kind="fix" agent_id="fixer"
       if start_session "fix" "$issue_number" "$pr_number" "factory: fix PR #$pr_number (issue #$issue_number)" "$model" "$backup_model" "$fix_base_prompt
 

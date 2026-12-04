@@ -34,6 +34,7 @@ _INT_FIELDS = {
     "steps",
     "telemetry_errors",
     "fix_failures",
+    "attempts",
     # reconcile/queue/deploy outcome fields
     "commits",
     "additions",
@@ -402,10 +403,104 @@ def pr_is_trusted(pr, trusted, repo_owner):
     return bool(owner) and bool(head_owner) and head_owner == owner
 
 
-def fix_candidates_from_prs(prs, trusted, repo_owner):
-    rows = []
+# ---------------------------------------------------------------------------
+# Stalled-PR detection and escalation (I-029)
+# ---------------------------------------------------------------------------
+
+BLOCKED_LABEL = "factory-blocked"
+ATTEMPT_MARKER = "factory:attempt"
+FIX_PR_MARKER = "factory:fix-pr"
+DEFAULT_ATTEMPT_BUDGET = 3
+DEFAULT_SESSION_TIMEOUT = 3600
+
+
+def parse_iso_datetime(value):
+    """Parse an ISO-8601 timestamp (or date) into an aware UTC datetime.
+
+    Returns None for missing or unparseable values so callers fail safe.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            dt = datetime.datetime.strptime(text[:10], "%Y-%m-%d")
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _now_aware(now):
+    if now is None:
+        return datetime.datetime.now(datetime.timezone.utc)
+    if isinstance(now, str):
+        parsed = parse_iso_datetime(now)
+        return parsed if parsed is not None else datetime.datetime.now(datetime.timezone.utc)
+    if getattr(now, "tzinfo", None) is None:
+        return now.replace(tzinfo=datetime.timezone.utc)
+    return now
+
+
+def pr_age_seconds(created_at, now=None):
+    """Age of a PR in seconds, or None when the timestamp is unparseable."""
+    created = parse_iso_datetime(created_at)
+    if created is None:
+        return None
+    return (_now_aware(now) - created).total_seconds()
+
+
+def has_pr_label(pr, label):
+    """Return whether a PR carries a label by name (REST or GraphQL shape)."""
+    labels = pr.get("labels") if isinstance(pr, dict) else None
+    if not labels:
+        return False
+    for item in labels:
+        name = item.get("name") if isinstance(item, dict) else item
+        if name == label:
+            return True
+    return False
+
+
+def count_attempt_markers(comments):
+    """Count prior fix attempts recorded on a PR.
+
+    The orchestrator posts a factory:attempt marker before every fix session,
+    so those are the authoritative attempt count. Legacy factory:fix-pr markers
+    (posted by the fixer) are counted only while no attempt marker exists yet,
+    for PRs created before the orchestrator started posting attempt markers.
+    """
+    attempts = 0
+    legacy = 0
+    for comment in comments or []:
+        if not isinstance(comment, dict):
+            continue
+        body = comment.get("body") or ""
+        if ATTEMPT_MARKER in body:
+            attempts += 1
+        elif FIX_PR_MARKER in body:
+            legacy += 1
+    return attempts if attempts else legacy
+
+
+def _all_checks_green(rollup):
+    """Return True when no check is failing or still pending."""
+    if not isinstance(rollup, list):
+        return False
+    for item in rollup:
+        st = check_state(item)
+        if st in FAIL_STATES or st == "PENDING":
+            return False
+    return True
+
+
+def _iter_fix_prs(prs, trusted, repo_owner):
+    """Yield (pr, issue, sha, created_at) for trusted same-repo factory PRs."""
     for pr in prs or []:
-        if not isinstance(pr, dict) or pr.get("isDraft"):
+        if not isinstance(pr, dict):
             continue
         if not pr_is_trusted(pr, trusted, repo_owner):
             continue
@@ -417,28 +512,93 @@ def fix_candidates_from_prs(prs, trusted, repo_owner):
         sha = (pr.get("headRefOid") or "").strip()
         if not sha:
             continue
-        reasons = []
-        rollup = pr.get("statusCheckRollup") or []
-        if isinstance(rollup, list):
-            for item in rollup:
-                st = check_state(item)
-                if st in FAIL_STATES:
-                    reasons.append("failing-checks")
-                    break
-        rd = (pr.get("reviewDecision") or "").upper()
-        if rd == "CHANGES_REQUESTED":
-            reasons.append("changes-requested")
-        mergeable = (pr.get("mergeable") or "").upper()
-        if mergeable == "CONFLICTING":
-            reasons.append("conflicts")
+        yield pr, issue, sha, (pr.get("createdAt") or "9999")
+
+
+def _fix_pr_reasons(pr, session_timeout, now=None):
+    """Return the blocking reason list for a PR, or None to skip it.
+
+    None is returned for a fresh (not yet stale) draft, which is never a fix
+    candidate. Otherwise the returned list is non-empty for every candidate.
+    """
+    reasons = []
+    is_draft = bool(pr.get("isDraft"))
+    if is_draft:
+        age = pr_age_seconds(pr.get("createdAt"), now)
+        if age is not None and age > int(session_timeout):
+            reasons.append("stale-draft")
+        else:
+            return None
+
+    rollup = pr.get("statusCheckRollup") or []
+    if isinstance(rollup, list):
+        for item in rollup:
+            st = check_state(item)
+            if st in FAIL_STATES:
+                reasons.append("failing-checks")
+                break
+
+    rd = (pr.get("reviewDecision") or "").upper()
+    if rd == "CHANGES_REQUESTED":
+        reasons.append("changes-requested")
+
+    mergeable = (pr.get("mergeable") or "").upper()
+    if mergeable == "CONFLICTING":
+        reasons.append("conflicts")
+
+    if not reasons and not is_draft:
+        if mergeable == "UNKNOWN":
+            reasons.append("unknown-mergeable")
+        elif mergeable == "MERGEABLE" and _all_checks_green(rollup):
+            reasons.append("unmerged-green")
+
+    return reasons
+
+
+def fix_candidates_from_prs(prs, trusted, repo_owner,
+                            session_timeout=DEFAULT_SESSION_TIMEOUT,
+                            attempt_budget=DEFAULT_ATTEMPT_BUDGET,
+                            now=None):
+    """Return fix candidate rows for trusted same-repo factory PRs.
+
+    Each row is (createdAt, number, issue, sha, reasons_key, marker). PRs that
+    carry the factory-blocked label, have exhausted their attempt budget, or
+    have no blocking reason are excluded. Fresh drafts (younger than the
+    session timeout) are excluded; stale drafts yield the stale-draft reason.
+    """
+    rows = []
+    for pr, issue, sha, created in _iter_fix_prs(prs, trusted, repo_owner):
+        if has_pr_label(pr, BLOCKED_LABEL):
+            continue
+        reasons = _fix_pr_reasons(pr, session_timeout, now)
         if not reasons:
+            continue
+        if count_attempt_markers(pr.get("comments")) >= int(attempt_budget):
             continue
         reasons = sorted(set(reasons))
         rkey = ",".join(reasons)
-        marker = f"<!-- factory:fix-pr:{sha}:{rkey} -->"
-        rows.append((pr.get("createdAt") or "9999", pr.get("number"), issue, sha, rkey, marker))
+        marker = f"<!-- {FIX_PR_MARKER}:{sha}:{rkey} -->"
+        rows.append((created, pr.get("number"), issue, sha, rkey, marker))
     rows.sort()
     return rows
+
+
+def blocked_fix_prs(prs, trusted, repo_owner,
+                    attempt_budget=DEFAULT_ATTEMPT_BUDGET):
+    """Return PRs whose attempt budget is exhausted and need escalation.
+
+    Each row is (createdAt, number, issue, sha, attempts). PRs already carrying
+    the factory-blocked label are excluded (they are already blocked).
+    """
+    blocked = []
+    for pr, issue, sha, created in _iter_fix_prs(prs, trusted, repo_owner):
+        if has_pr_label(pr, BLOCKED_LABEL):
+            continue
+        attempts = count_attempt_markers(pr.get("comments"))
+        if attempts >= int(attempt_budget):
+            blocked.append((created, pr.get("number"), issue, sha, attempts))
+    blocked.sort()
+    return blocked
 
 
 def prioritize_issues(issues, prio):

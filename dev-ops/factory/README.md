@@ -181,11 +181,16 @@ Then `command -v gopls typescript-language-server` prints:
      never applies `owner approved`.
    - **build-path sessions** (fixes, then optionally a new build):
      - **fix sessions** - for open factory PRs (head `factory/issue-*`) that are
-       blocked from merge (failing/status checks, changes requested, or merge
-       conflicts/non-mergeable). A fixer resumes the builder lifecycle to make
-       the PR mergeable. Up to `--max-fix-sessions` /
-       `FACTORY_MAX_FIX_SESSIONS` per tick (default: 1). Fix execution is
-       serialized per tick to avoid shared-worktree races.
+       blocked from merge (failing/status checks, changes requested, merge
+       conflicts/non-mergeable, a draft older than the session timeout, all
+       green and mergeable but unmerged, or mergeable status not yet computed).
+       A fixer resumes the builder lifecycle to make the PR mergeable. Before
+       each fix session the orchestrator posts a `factory:attempt` marker so
+       failed sessions count; after `FACTORY_ATTEMPT_BUDGET` attempts
+       (default 3) the PR is escalated with the `factory-blocked` label and a
+       summary comment, then skipped until a human removes the label. Up to
+       `--max-fix-sessions` / `FACTORY_MAX_FIX_SESSIONS` per tick (default: 1).
+       Fix execution is serialized per tick to avoid shared-worktree races.
      - **one building session** - for the highest-priority `owner approved`
        issue with no build marker and no open factory PR, selected by build
        priority: issues in a GitHub Project (v2) come before others; among
@@ -209,11 +214,15 @@ created. The system owner steers the project by interacting with issues only.
 - **Never touch the primary checkout.** Factory work runs in an isolated git
   worktree (`FACTORY_WORKTREE`, default sibling `<repo>-factory-worktree`).
 - **Idempotent ticks.** Finished work carries `<!-- factory:plan -->` /
-  `<!-- factory:build -->` markers; fix attempts carry
-  `<!-- factory:fix-pr:<sha>:<reasons> -->` PR markers. Plan markers count only
-  when their comment author matches `FACTORY_LOGIN`; an unset `FACTORY_LOGIN`
-  trusts no plan marker. Login comparisons treat the REST `[bot]` suffix and
-  the GraphQL bare slug as the same identity.
+  `<!-- factory:build -->` markers. Fix attempts carry
+  `<!-- factory:attempt:<sha>:<reasons> -->` PR markers, posted by the
+  orchestrator before each session; the fixer additionally posts a
+  `<!-- factory:fix-pr:<sha>:<reasons> -->` completion marker. A PR whose
+  attempt budget is exhausted is escalated with the `factory-blocked` label and
+  a summary comment, and is skipped until a human removes the label. Plan
+  markers count only when their comment author matches `FACTORY_LOGIN`; an
+  unset `FACTORY_LOGIN` trusts no plan marker. Login comparisons treat the REST
+  `[bot]` suffix and the GraphQL bare slug as the same identity.
 - **Owner-approved gate is respected.** Only the repository owner applies
   `owner approved`; build selection requires it.
 - **Trusted authors only.** Plan/build discovery accepts issues only from
@@ -238,6 +247,7 @@ tick.sh --help
 | `--max-fix-sessions=N` / `FACTORY_MAX_FIX_SESSIONS`  | `1`                                                    | Max fix sessions per tick (serialized).                                                                                                                                                          |
 | `FACTORY_FREE_MODEL`                                 | `opencode-go/beam-free`                                | Last-resort model in backup mode.                                                                                                                                                                |
 | `FACTORY_SESSION_TIMEOUT`                            | `3600`                                                 | Per-session timeout seconds (0 disables).                                                                                                                                                        |
+| `FACTORY_ATTEMPT_BUDGET`                             | `3`                                                    | Maximum fix attempts per PR before it is escalated with the `factory-blocked` label.                                                                                                             |
 | `FACTORY_GH_RETRIES`                                 | `3`                                                    | Bounded retries for transient/rate-limited gh/git operations.                                                                                                                                    |
 | `FACTORY_CLAIM_TTL`                                  | `7200`                                                 | Claim lease TTL seconds.                                                                                                                                                                         |
 | `FACTORY_CLAIM_DIR`                                  | `/tmp/factory-claims`                                  | Atomic lease directory.                                                                                                                                                                          |
@@ -501,7 +511,10 @@ See [`models.yaml`](models.yaml). The planner categorizes infant issues with
 exactly one complexity tier (heaviest listed wins): `trivial-task`,
 `light-build-task`, `standard-build-task`, `heavy-build-task`. Area labels
 `backend`, `frontend`, `dev-ops` do not select models. `plan-task` selects the
-planning model. `owner approved` is the owner-only build gate.
+planning model. `owner approved` is the owner-only build gate. The
+`factory-blocked` label is an escalation label the orchestrator applies to a PR
+whose fix attempt budget is exhausted; removing it lets the factory retry. It is
+not a model-selection label and is never applied to issues at creation.
 
 `models.yaml` is validated at tick startup (`factory.py validate-models`) and
 each entry requires a non-empty `model`; optional `backup_model`/`backup` may be

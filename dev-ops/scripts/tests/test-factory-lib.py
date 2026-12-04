@@ -146,6 +146,89 @@ def test_fix_candidates_require_explicit_same_repo_trust():
     assert [row[1] for row in rows] == [1]
 
 
+def _fix_pr(number, **overrides):
+    pr = {
+        "isDraft": False,
+        "headRefName": f"factory/issue-{number}",
+        "headRefOid": f"sha-{number}",
+        "reviewDecision": "",
+        "mergeable": "MERGEABLE",
+        "statusCheckRollup": [],
+        "createdAt": "2026-01-01",
+        "number": number,
+        "isCrossRepository": False,
+        "author": {"login": "owner"},
+        "headRepositoryOwner": {"login": "owner"},
+    }
+    pr.update(overrides)
+    return pr
+
+
+def test_fix_candidates_stale_draft():
+    import datetime
+    now = datetime.datetime(2026, 1, 2, 0, 0, 0, tzinfo=datetime.timezone.utc)
+    pr = _fix_pr(1, isDraft=True, createdAt="2026-01-01T00:00:00Z")
+    rows = factory.fix_candidates_from_prs([pr], {"owner"}, "owner",
+                                            session_timeout=3600, now=now)
+    assert len(rows) == 1
+    assert "stale-draft" in rows[0][4]
+
+
+def test_fix_candidates_fresh_draft_skipped():
+    import datetime
+    now = datetime.datetime(2026, 1, 1, 0, 30, 0, tzinfo=datetime.timezone.utc)
+    pr = _fix_pr(1, isDraft=True, createdAt="2026-01-01T00:00:00Z")
+    rows = factory.fix_candidates_from_prs([pr], {"owner"}, "owner",
+                                            session_timeout=3600, now=now)
+    assert rows == []
+
+
+def test_fix_candidates_unmerged_green():
+    pr = _fix_pr(1, mergeable="MERGEABLE",
+                 statusCheckRollup=[{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}])
+    rows = factory.fix_candidates_from_prs([pr], {"owner"}, "owner")
+    assert len(rows) == 1
+    assert "unmerged-green" in rows[0][4]
+
+
+def test_fix_candidates_unknown_mergeable_retried():
+    pr = _fix_pr(1, mergeable="UNKNOWN")
+    rows = factory.fix_candidates_from_prs([pr], {"owner"}, "owner")
+    assert len(rows) == 1
+    assert "unknown-mergeable" in rows[0][4]
+
+
+def test_fix_candidates_blocked_after_attempt_budget():
+    comments = [{"body": f"<!-- factory:attempt:sha-1:conflicts:{i} -->"} for i in range(3)]
+    pr = _fix_pr(1, mergeable="CONFLICTING", comments=comments)
+    assert factory.fix_candidates_from_prs([pr], {"owner"}, "owner") == []
+    blocked = factory.blocked_fix_prs([pr], {"owner"}, "owner")
+    assert len(blocked) == 1
+    assert blocked[0][1] == 1
+
+
+def test_fix_candidates_blocked_label_skips_and_removal_restores():
+    pr = _fix_pr(1, mergeable="CONFLICTING", labels=[{"name": "factory-blocked"}])
+    assert factory.fix_candidates_from_prs([pr], {"owner"}, "owner") == []
+    assert factory.blocked_fix_prs([pr], {"owner"}, "owner") == []
+    pr_cleared = _fix_pr(1, mergeable="CONFLICTING")
+    rows = factory.fix_candidates_from_prs([pr_cleared], {"owner"}, "owner")
+    assert len(rows) == 1
+    assert "conflicts" in rows[0][4]
+
+
+def test_count_attempt_markers():
+    comments = [
+        {"body": "<!-- factory:attempt:sha:conflicts -->"},
+        {"body": "<!-- factory:attempt:sha:conflicts -->"},
+        {"body": "<!-- factory:fix-pr:sha:conflicts -->"},
+        {"body": "unrelated comment"},
+    ]
+    assert factory.count_attempt_markers(comments) == 2
+    assert factory.count_attempt_markers([]) == 0
+    assert factory.count_attempt_markers([{"body": "<!-- factory:fix-pr:sha:conflicts -->"}]) == 1
+
+
 def test_filter_trusted_issues_fails_closed():
     issues = [
         {"number": 1, "author": {"login": "Owner"}},

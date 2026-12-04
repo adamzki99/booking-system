@@ -137,3 +137,26 @@ def test_fix_discovery_keeps_only_trusted_same_repo_prs(tmp_path):
     assert result.returncode == 0, result.stderr
     assert [line.split("\t")[:2] for line in result.stdout.splitlines()] == [["1", "1"]]
     assert "isCrossRepository,author,headRepositoryOwner" in gh_log
+
+
+def test_fix_discovery_reports_blocked_pr(tmp_path):
+    pr = {
+        "number": 5,
+        "headRefName": "factory/issue-5",
+        "headRefOid": "sha-5",
+        "mergeable": "CONFLICTING",
+        "reviewDecision": "",
+        "statusCheckRollup": [],
+        "isDraft": False,
+        "createdAt": "2026-01-05",
+        "isCrossRepository": False,
+        "author": {"login": "owner"},
+        "headRepositoryOwner": {"login": "owner"},
+        "comments": [{"body": f"<!-- factory:attempt:sha-5:conflicts:{i} -->"} for i in range(3)],
+        "labels": [],
+    }
+
+    result, gh_log = run_discovery(tmp_path, "discover_fix_candidates.py", {"prs": [pr]})
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["blocked\t5\t5\tsha-5\t3"]

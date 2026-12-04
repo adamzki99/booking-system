@@ -133,7 +133,8 @@ Kept with their current names, now typed: `tick_start`, `tick_end`,
 `tick_result`, `tick_interrupted`, `lock_skipped`, `gh_op_retry`,
 `gh_op_failed`, `claim_conflict`, `guardrail_ok`, `guardrail_drift`,
 `usage_filled`, `backup_retry`, `free_retry`, `marker_skip`,
-`empty_pr_closed`, `nothing_to_do`, `discovery_failed`, `fix_discovery_error`,
+`empty_pr_closed`, `pr_blocked`, `nothing_to_do`, `discovery_failed`,
+`fix_discovery_error`,
 `build_discovery_error`, `project_priority_fallback`, `plan_skipped`,
 `fix_selected`, `build_selected`, `plan_selected`, `container_mode`,
 `sandbox_unavailable`,
@@ -152,6 +153,10 @@ short changed-path summary.
 `approved_waiting` (approved, no factory PR), `in_pr` (open factory PR),
 `blocked_pr` (open factory PR that discovery would consider for fixing),
 `needs_info` (omitted when no such label exists in the label taxonomy).
+
+`pr_blocked` is emitted when a PR's fix attempt budget is exhausted and the
+orchestrator applies the `factory-blocked` label. It carries `pr`, `issue`,
+`head_sha` and `attempts` (int).
 
 `sandbox_unavailable` is emitted when `FACTORY_CONTAINER_MODE=1` but the
 sandbox cannot be used. `reason` is `runtime-missing` or
@@ -223,6 +228,7 @@ with one warning line to stderr per failure, and surfaced on the final
 `fix_selected`, `gh_op_failed`, `gh_op_retry`, `git_fetch_failed`,
 `guardrail_drift`, `guardrail_ok`, `issue.assigned`, `issue.detected`,
 `lock_skipped`, `marker_skip`, `nothing_to_do`, `plan_selected`,
+`pr_blocked`,
 `plan_skipped`, `project_priority_fallback`, `reconcile_failed`,
 `sandbox_unavailable`,
 `tick_end`, `tick_interrupted`, `tick_result`, `tick_start`.
