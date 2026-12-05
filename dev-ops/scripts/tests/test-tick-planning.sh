@@ -156,6 +156,7 @@ setup_origin() {
 
 run_tick() {
   local name="$1" fixture="$2" expected_rc="${3:-0}"
+  local batch="${PLAN_BATCH_FROM_TEST:-3}"
   local origin="$tmp/$name-origin.git" seed="$tmp/$name-seed" worktree="$tmp/$name-worktree"
   local events="$tmp/$name-events.jsonl" output="$tmp/$name-output.log"
   setup_origin "$origin" "$seed"
@@ -171,6 +172,7 @@ run_tick() {
     FACTORY_CLAIM_DIR="$tmp/$name-claims" \
     FACTORY_LOGIN="${FACTORY_LOGIN:-factory-bot}" \
     FACTORY_TRUSTED_LOGINS="owner" \
+    FACTORY_PLAN_BATCH="$batch" \
     FACTORY_GH_RETRIES=1 \
     FACTORY_OTLP_TRACES_ENDPOINT="" \
     GH_FIXTURE="$fixture" GH_LOG="$gh_log" OPENCODE_LOG="$opencode_log" \
@@ -226,6 +228,26 @@ assert_no_event() {
   fi
 }
 
+assert_event_field() {
+  local name="$1" events="$2" event="$3" field="$4" value="$5"
+  if python3 - "$events" "$event" "$field" "$value" <<'PY'
+import json
+import sys
+
+events_path, event, field, value = sys.argv[1:]
+with open(events_path, encoding="utf-8") as source:
+    rows = [json.loads(line) for line in source if line.strip()]
+raise SystemExit(0 if any(
+    row.get("event") == event and str(row.get(field, "")) == value for row in rows
+) else 1)
+PY
+  then
+    pass
+  else
+    fail "$name: missing $event event with $field=$value"
+  fi
+}
+
 assert_metrics_modes() {
   local name="$1" dir="$2"
   if [[ "$(stat -c '%a' "$dir" 2>/dev/null || true)" == "755" ]]; then
@@ -268,7 +290,59 @@ cat > "$tmp/head-of-line.json" <<'JSON'
 }
 JSON
 if run_tick head-of-line "$tmp/head-of-line.json"; then
-  assert_actions head-of-line "$tmp/head-of-line-events.jsonl" "3,4" ""
+  assert_actions head-of-line "$tmp/head-of-line-events.jsonl" "3,4,5" ""
+fi
+
+# AC 1 and 2: an older unlabeled issue without acceptance criteria must not
+# block the next eligible issue, and the failing issue is marked for labeling.
+cat > "$tmp/no-ac-head.json" <<'JSON'
+{
+  "issues": [
+    {"number": 1, "createdAt": "2026-01-01", "labels": [], "body": "No acceptance criteria yet", "comments": []},
+    {"number": 2, "createdAt": "2026-01-02", "labels": [], "body": "## Acceptance Criteria\n- [ ] Second issue\n", "comments": []}
+  ],
+  "build_issues": [],
+  "prs": []
+}
+JSON
+if run_tick no-ac-head "$tmp/no-ac-head.json"; then
+  assert_actions no-ac-head "$tmp/no-ac-head-events.jsonl" "2" ""
+  assert_event no-ac-head "$tmp/no-ac-head-events.jsonl" plan_skipped
+  assert_event_field no-ac-head "$tmp/no-ac-head-events.jsonl" dry_run kind label
+  assert_event_field no-ac-head "$tmp/no-ac-head-events.jsonl" dry_run issue 1
+fi
+
+# AC 2: an issue already labeled needs-acceptance-criteria is outside the
+# unlabeled pool and is not selected on the next tick.
+cat > "$tmp/labeled-excluded.json" <<'JSON'
+{
+  "issues": [
+    {"number": 1, "createdAt": "2026-01-01", "labels": [{"name": "needs-acceptance-criteria"}], "body": "No acceptance criteria yet", "comments": []},
+    {"number": 2, "createdAt": "2026-01-02", "labels": [], "body": "## Acceptance Criteria\n- [ ] Second issue\n", "comments": []}
+  ],
+  "build_issues": [],
+  "prs": []
+}
+JSON
+if run_tick labeled-excluded "$tmp/labeled-excluded.json"; then
+  assert_actions labeled-excluded "$tmp/labeled-excluded-events.jsonl" "2" ""
+fi
+
+# AC 3: with FACTORY_PLAN_BATCH=3, four eligible issues start three plans.
+cat > "$tmp/batch-three.json" <<'JSON'
+{
+  "issues": [
+    {"number": 1, "createdAt": "2026-01-01", "labels": [], "body": "## Acceptance Criteria\n- [ ] One\n", "comments": []},
+    {"number": 2, "createdAt": "2026-01-02", "labels": [], "body": "## Acceptance Criteria\n- [ ] Two\n", "comments": []},
+    {"number": 3, "createdAt": "2026-01-03", "labels": [], "body": "## Acceptance Criteria\n- [ ] Three\n", "comments": []},
+    {"number": 4, "createdAt": "2026-01-04", "labels": [], "body": "## Acceptance Criteria\n- [ ] Four\n", "comments": []}
+  ],
+  "build_issues": [],
+  "prs": []
+}
+JSON
+if PLAN_BATCH_FROM_TEST=3 run_tick batch-three "$tmp/batch-three.json"; then
+  assert_actions batch-three "$tmp/batch-three-events.jsonl" "1,2,3" ""
 fi
 
 # GraphQL reports the factory bot without "[bot]" while FACTORY_LOGIN carries
@@ -302,7 +376,22 @@ cat > "$tmp/build-slot.json" <<'JSON'
 }
 JSON
 if run_tick build-slot "$tmp/build-slot.json"; then
-  assert_actions build-slot "$tmp/build-slot-events.jsonl" "1" "10"
+  assert_actions build-slot "$tmp/build-slot-events.jsonl" "1,2,3" "10"
+fi
+
+# AC 4: a newer priority/high approved issue is selected before an older one.
+cat > "$tmp/priority-high.json" <<'JSON'
+{
+  "issues": [],
+  "build_issues": [
+    {"number": 1, "createdAt": "2026-01-01", "author": {"login": "owner"}, "labels": [{"name": "owner approved"}]},
+    {"number": 2, "createdAt": "2026-12-01", "author": {"login": "owner"}, "labels": [{"name": "owner approved"}, {"name": "priority/high"}]}
+  ],
+  "prs": []
+}
+JSON
+if run_tick priority-high "$tmp/priority-high.json"; then
+  assert_actions priority-high "$tmp/priority-high-events.jsonl" "" "2"
 fi
 
 cat > "$tmp/open-pr-build-slot.json" <<'JSON'
@@ -322,7 +411,7 @@ cat > "$tmp/open-pr-build-slot.json" <<'JSON'
 }
 JSON
 if run_tick open-pr-build-slot "$tmp/open-pr-build-slot.json"; then
-  assert_actions open-pr-build-slot "$tmp/open-pr-build-slot-events.jsonl" "1,2" ""
+  assert_actions open-pr-build-slot "$tmp/open-pr-build-slot-events.jsonl" "1,2,3" ""
 fi
 
 cat > "$tmp/failed-candidates.json" <<'JSON'
@@ -341,7 +430,7 @@ cat > "$tmp/failed-candidates.json" <<'JSON'
 }
 JSON
 if run_tick failed-candidates "$tmp/failed-candidates.json" 1; then
-  assert_actions failed-candidates "$tmp/failed-candidates-events.jsonl" "3,4" ""
+  assert_actions failed-candidates "$tmp/failed-candidates-events.jsonl" "3,4,5" ""
   assert_event failed-candidates "$tmp/failed-candidates-events.jsonl" marker_skip
   assert_event failed-candidates "$tmp/failed-candidates-events.jsonl" plan_skipped
   assert_event failed-candidates "$tmp/failed-candidates-events.jsonl" discovery_failed
@@ -380,7 +469,7 @@ with open(sys.argv[1], "w", encoding="utf-8") as fixture_file:
     json.dump({"issues": issues, "build_issues": [], "prs": [], "concatenated_issue_pages": True}, fixture_file)
 PY
 if run_tick pagination "$tmp/pagination.json"; then
-  assert_actions pagination "$tmp/pagination-events.jsonl" "205,204" ""
+  assert_actions pagination "$tmp/pagination-events.jsonl" "205,204,203" ""
   if grep -q -- '--slurp' "$gh_log"; then
     fail "pagination: tick used unsupported --slurp"
   else

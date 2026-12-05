@@ -19,7 +19,7 @@ def main():
         sys.stderr.write("[factory-tick] FACTORY_TRUSTED_LOGINS empty; no build candidates\n")
         raise SystemExit(0)
     try:
-        issues = gh_json("issue", "list", "--state", "open", "--label", APPROVED_LABEL, "--limit", "200", "--json", "number,createdAt,author")
+        issues = gh_json("issue", "list", "--state", "open", "--label", APPROVED_LABEL, "--limit", "200", "--json", "number,createdAt,author,labels")
     except Exception as e:
         sys.stderr.write(f"[factory-tick] build discovery unavailable: {e}\n")
         raise SystemExit(1)

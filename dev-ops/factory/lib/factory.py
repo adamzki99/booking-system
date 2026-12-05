@@ -441,15 +441,34 @@ def fix_candidates_from_prs(prs, trusted, repo_owner):
     return rows
 
 
+PRIORITY_HIGH_LABEL = "priority/high"
+
+
+def _label_names(issue):
+    """Return the label names from a GitHub issue dict (CLI object or string)."""
+    names = []
+    for label in (issue.get("labels") or []):
+        name = label.get("name") if isinstance(label, dict) else label
+        if isinstance(name, str):
+            names.append(name)
+    return names
+
+
 def prioritize_issues(issues, prio):
+    """Sort issue numbers: project order, then priority/high, then age.
+
+    A ``priority/high`` label sorts ahead of age among issues that are not on
+    the build-order project board, and acts as a tie-breaker inside the board.
+    """
     import math
     def key(it):
         n = it["number"]
         created = it.get("createdAt") or "9999"
+        high = 0 if PRIORITY_HIGH_LABEL in _label_names(it) else 1
         if n in (prio or {}):
             pc, pn, bo = prio[n]
-            return (0, pc, pn, bo, created, n)
-        return (1, "9999", math.inf, math.inf, created, n)
+            return (0, pc, pn, bo, high, created, n)
+        return (1, "9999", math.inf, math.inf, high, created, n)
     return [it["number"] for it in sorted(issues or [], key=key)]
 
 
