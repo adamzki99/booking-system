@@ -18,6 +18,7 @@ cd "$REPO_ROOT"
 
 MODELS_CONFIG="${MODELS_CONFIG:-$SCRIPT_DIR/models.yaml}"
 APPROVED_LABEL="owner approved"
+NEEDS_AC_LABEL="needs-acceptance-criteria"
 PLAN_MARKER='<!-- factory:plan -->'
 BUILD_MARKER='<!-- factory:build -->'
 BLOCKED_LABEL="factory-blocked"
@@ -40,6 +41,12 @@ OPEN_FACTORY_PR=""
 USAGE_FILLED_REASON=""
 ON_USAGE_FILLED="${FACTORY_ON_USAGE_FILLED:-backup}"
 MAX_FIX_SESSIONS="${FACTORY_MAX_FIX_SESSIONS:-1}"
+PLAN_BATCH="${FACTORY_PLAN_BATCH:-3}"
+# Fallback time budget: skip backup/free model retries when fewer than this
+# many seconds remain before the next tick (default 20 minutes).
+FACTORY_TICK_INTERVAL="${FACTORY_TICK_INTERVAL:-3600}"
+FACTORY_FALLBACK_TIME_BUDGET="${FACTORY_FALLBACK_TIME_BUDGET:-1200}"
+TICK_STARTED_AT="${FACTORY_TICK_START_AT:-$(date +%s)}"
 FREE_MODEL="${FACTORY_FREE_MODEL:-opencode-go/beam-free}"
 FACTORY_LOGIN="${FACTORY_LOGIN:-}"
 FACTORY_TRUSTED_LOGINS="${FACTORY_TRUSTED_LOGINS:-}"
@@ -1655,6 +1662,18 @@ record_token_refresh_failure() {
   esac
 }
 
+# Seconds left before the next tick. FACTORY_NOW and FACTORY_TICK_START_AT
+# allow deterministic fake-clock tests; production uses the wall clock.
+tick_seconds_remaining() {
+  local now="${FACTORY_NOW:-$(date +%s)}"
+  printf '%s\n' $(( TICK_STARTED_AT + FACTORY_TICK_INTERVAL - now ))
+}
+
+# Whether enough of the tick remains to start a backup/free fallback session.
+fallback_time_available() {
+  [[ "$(tick_seconds_remaining)" -ge "$FACTORY_FALLBACK_TIME_BUDGET" ]]
+}
+
 # start_session # $1 kind, $2 issue_id, $3 pr_number, $4 title, $5 model, $6 backup_model, $7 prompt, $8 tier_label, $9 area_labels
 #
 # Emits v2 agent.run.* lifecycle events. Each opencode invocation is a distinct
@@ -1814,7 +1833,10 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
     esac
     case "$ON_USAGE_FILLED" in
       backup)
-        if [[ -n "$backup" && "$backup" != "$model" ]]; then
+        if ! fallback_time_available; then
+          log "skipping backup model for #$ref: less than $FACTORY_FALLBACK_TIME_BUDGET seconds remain before the next tick"
+          emit_event fallback_skipped kind="$kind" issue_id="${issue_id:-}" pr_number="${pr_number:-}" level="backup" reason="tick_time_budget" remaining_seconds="$(tick_seconds_remaining)"
+        elif [[ -n "$backup" && "$backup" != "$model" ]]; then
           local bout bstatus=0
           log "retrying #$ref with backup model: $backup"
           fallback_level="backup"
@@ -1930,7 +1952,10 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
             fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
           esac
         fi
-        if [[ "$model" != "$FREE_MODEL" && "$backup" != "$FREE_MODEL" ]]; then
+        if ! fallback_time_available; then
+          log "skipping free model for #$ref: less than $FACTORY_FALLBACK_TIME_BUDGET seconds remain before the next tick"
+          emit_event fallback_skipped kind="$kind" issue_id="${issue_id:-}" pr_number="${pr_number:-}" level="free" reason="tick_time_budget" remaining_seconds="$(tick_seconds_remaining)"
+        elif [[ "$model" != "$FREE_MODEL" && "$backup" != "$FREE_MODEL" ]]; then
           log "retrying #$ref with free model: $FREE_MODEL"
           fallback_level="free"
           FACTORY_LAST_RUN_FALLBACK_LEVEL="$fallback_level"
@@ -2289,7 +2314,7 @@ validate_configured_models
 plan_candidates=()
 plan_candidate_index=0
 plan_issue=""
-fallback_plan_issue=""
+plan_issues=()
 plan_count=0
 
 # Select the next eligible planning candidate. Marker, acceptance-criteria, and
@@ -2320,8 +2345,15 @@ select_plan_issue() {
     ac_rc=$?
     set -e
     if [[ $ac_rc -eq 1 ]]; then
-      log "issue #$candidate has no acceptance criteria; skipping planning until they are added"
+      log "issue #$candidate has no acceptance criteria; labeling $NEEDS_AC_LABEL so it leaves the planning pool"
       emit_event plan_skipped issue="$candidate" reason="missing acceptance criteria"
+      if [[ "$DRY_RUN" -eq 1 ]]; then
+        emit_event dry_run kind="label" issue="$candidate" label="$NEEDS_AC_LABEL"
+      elif gh issue edit "$candidate" --add-label "$NEEDS_AC_LABEL" >/dev/null 2>&1; then
+        emit_event issue_labeled issue="$candidate" label="$NEEDS_AC_LABEL"
+      else
+        emit_event label_failed issue="$candidate" label="$NEEDS_AC_LABEL"
+      fi
       continue
     elif [[ $ac_rc -ne 0 ]]; then
       log "acceptance-criteria checker failed for #$candidate (rc=$ac_rc); skipping"
@@ -2361,7 +2393,7 @@ release_claim() {
 
 run_plan_action() {
   local issue="$1" model backup_model tier_label plan_claim base_prompt context
-  [[ "$plan_count" -ge 2 ]] && return 0
+  [[ "$plan_count" -ge "$PLAN_BATCH" ]] && return 0
   plan_count=$((plan_count + 1))
 
   emit_event issue.detected issue_id="$issue" kind="plan"
@@ -2631,9 +2663,9 @@ if [[ -n "$build_issue" ]]; then
   emit_event build_selected issue="$build_issue"
 fi
 
-# Planning uses its normal slot, plus the unused build slot when no build was
-# selected. Two candidates are selected up front so skipped issues never block
-# later eligible work.
+# Planning selects up to PLAN_BATCH eligible candidates up front. The selector
+# loops past skipped issues so one bad candidate never blocks later eligible
+# work.
 plan_candidates_output=""
 if plan_candidates_output="$(unlabeled_issues)"; then
   mapfile -t plan_candidates <<< "$plan_candidates_output"
@@ -2642,14 +2674,13 @@ else
   log "failed to query unlabeled issues (infra/auth/rate-limit/transient possible); treating as discovery failure"
 fi
 
-primary_plan_issue=""
-if select_plan_issue; then
-  primary_plan_issue="$plan_issue"
-fi
-if [[ -z "$build_issue" && -n "$primary_plan_issue" ]] && select_plan_issue; then
-  fallback_plan_issue="$plan_issue"
-fi
-plan_issue="$primary_plan_issue"
+while [[ "${#plan_issues[@]}" -lt "$PLAN_BATCH" ]]; do
+  if select_plan_issue; then
+    plan_issues+=("$plan_issue")
+  else
+    break
+  fi
+done
 
 emit_factory_queue() {
   local qjson=""
@@ -2692,7 +2723,7 @@ finish_tick() {
   emit_event tick_result "$@" result="$result"
 }
 
-if [[ -z "$plan_issue" && -z "$fallback_plan_issue" && "$fix_count" -eq 0 && -z "$build_issue" ]]; then
+if [[ "${#plan_issues[@]}" -eq 0 && "$fix_count" -eq 0 && -z "$build_issue" ]]; then
   if [[ "$INFRA_FAILURE" -eq 1 ]]; then
     log "discovery failed due to infrastructure/auth/rate-limit/transient issues; not reporting nothing_to_do"
     emit_event discovery_failed infra_failure=1
@@ -2705,12 +2736,9 @@ if [[ -z "$plan_issue" && -z "$fallback_plan_issue" && "$fix_count" -eq 0 && -z 
   exit 0
 fi
 
-if [[ -n "$plan_issue" ]]; then
-  run_plan_action "$plan_issue"
-fi
-if [[ -n "$fallback_plan_issue" ]]; then
-  run_plan_action "$fallback_plan_issue"
-fi
+for issue in "${plan_issues[@]}"; do
+  run_plan_action "$issue"
+done
 
 if [[ -n "$build_issue" ]]; then
   mapfile -t labels < <(issue_labels "$build_issue" 2>/dev/null || true)
