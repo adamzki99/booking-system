@@ -201,6 +201,25 @@ def test_prioritize_issues():
     out = factory.prioritize_issues(issues, prio)
     assert out == [1, 2]
 
+
+def test_prioritize_issues_high_label_before_age():
+    issues = [
+        {"number": 1, "createdAt": "2026-01-01", "labels": []},
+        {"number": 2, "createdAt": "2026-12-01", "labels": [{"name": "priority/high"}]},
+        {"number": 3, "createdAt": "2026-06-01", "labels": [{"name": "dev-ops"}]},
+    ]
+    out = factory.prioritize_issues(issues, {})
+    assert out == [2, 1, 3]
+
+
+def test_prioritize_issues_high_label_after_project_order():
+    issues = [
+        {"number": 1, "createdAt": "2026-01-01", "labels": [{"name": "priority/high"}]},
+        {"number": 2, "createdAt": "2026-02-01", "labels": []},
+    ]
+    prio = {2: ("2026", 1, 1.0)}
+    assert factory.prioritize_issues(issues, prio) == [2, 1]
+
 def test_has_marker_comments():
     comments = [{"body": "x <!-- factory:plan --> y"}]
     assert factory.has_marker_comments(comments, "<!-- factory:plan -->")

@@ -188,6 +188,10 @@ run_tick() {
     FACTORY_TRUSTED_LOGINS="owner" \
     FACTORY_GH_RETRIES=1 \
     FACTORY_OTLP_TRACES_ENDPOINT="" \
+    FACTORY_NOW="${FACTORY_NOW:-}" \
+    FACTORY_TICK_START_AT="${FACTORY_TICK_START_AT:-}" \
+    FACTORY_TICK_INTERVAL="${FACTORY_TICK_INTERVAL:-}" \
+    FACTORY_FALLBACK_TIME_BUDGET="${FACTORY_FALLBACK_TIME_BUDGET:-}" \
     GH_FIXTURE="$fixture" GH_LOG="$tmp/$name-gh.log" \
     OPENCODE_LOG="$tmp/$name-opencode.log" OPENCODE_COUNT="$tmp/$name-opencode.count" \
     OPENCODE_ERROR_FIRST="${OPENCODE_ERROR_FIRST:-0}" \
@@ -285,6 +289,34 @@ assert [event["event"] for event in backup] == ["agent.run.started", "agent.run.
 assert backup[-1]["outcome"] == "ok", backup[-1]
 PY
 then pass; else fail "provider-error: lifecycle events did not record failure and backup success"; fi
+
+# With under 20 minutes left before the next tick, a usage-filled primary must
+# not start a backup or free fallback session. A fallback_skipped event with
+# reason=tick_time_budget is emitted instead (fake clock: 2500s into a 3600s tick).
+setup_checkout fallback-budget
+FACTORY_NOW=2500 FACTORY_TICK_START_AT=0 FACTORY_TICK_INTERVAL=3600 \
+FACTORY_FALLBACK_TIME_BUDGET=1200 OPENCODE_ERROR_FIRST=1 \
+  run_tick fallback-budget "$tmp/provider-error.json"
+if [[ "$(cat "$tmp/fallback-budget-opencode.count" 2>/dev/null || echo 0)" -eq 1 ]]; then
+  pass
+else
+  fail "fallback-budget: a fallback session started despite the time budget"
+fi
+if has_event "$tmp/fallback-budget-events.jsonl" fallback_skipped; then
+  pass
+else
+  fail "fallback-budget: missing fallback_skipped event"
+fi
+if grep -q '"reason": "tick_time_budget"' "$tmp/fallback-budget-events.jsonl"; then
+  pass
+else
+  fail "fallback-budget: missing tick_time_budget reason"
+fi
+if grep -q '"level": "backup"' "$tmp/fallback-budget-events.jsonl"; then
+  pass
+else
+  fail "fallback-budget: missing backup fallback_skipped level"
+fi
 
 # A successful fix must not hide an independent discovery failure.
 python3 - "$tmp/provider-error.json" "$tmp/infra-after-fix.json" <<'PY'

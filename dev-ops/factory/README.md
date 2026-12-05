@@ -170,11 +170,16 @@ Then `command -v gopls typescript-language-server` prints:
 1. [`tick.sh`](tick.sh) runs on a 1-hour interval (e.g. via cron) and fetches
    issues and pull requests from GitHub.
 2. Per tick, it may start:
-   - **up to two planning sessions** - one in the normal planning slot, plus one
-     in the build slot when no build is selected. Discovery scans all unlabeled
-     ("infant") issues oldest first and skips candidates with a trusted plan
-     marker, missing acceptance criteria, or a failed gate without blocking later
-     issues. Eligible issues must have an `## Acceptance Criteria` section with
+   - **up to `FACTORY_PLAN_BATCH` planning sessions** per tick,
+     independent of whether a build runs.
+     Discovery scans all unlabeled
+     ("infant") issues oldest first and loops past candidates with a trusted plan
+     marker, a failed gate, or a checker error so one issue cannot block the queue.
+     An issue missing an `## Acceptance Criteria` section is labeled
+     `needs-acceptance-criteria`, which removes it from the unlabeled pool
+     until criteria are added and the issue is relabeled. Trusted-author filtering
+     still applies.
+     Eligible issues must have an `## Acceptance Criteria` section with
      at least one measurable checkbox (gated by
      `dev-ops/scripts/check-acceptance-criteria.sh`). A planner agent posts the
      implementation plan as a comment and categorizes the issue with labels. It
@@ -191,7 +196,8 @@ Then `command -v gopls typescript-language-server` prints:
        priority: issues in a GitHub Project (v2) come before others; among
        project issues, the oldest project (by `createdAt`) wins, then the
        numeric `Build order` project field ascending (from 1). Fallback is
-       issue age.
+       issue age. Within each group, issues labeled `priority/high` sort
+       ahead of older issues.
      - **empty-PR guard** - after each build or fix session, tick reads the
        session's PR with `gh pr view --json changedFiles`. A factory PR (head
        `factory/issue-*`) with `changedFiles == 0` gets a short comment and is
@@ -237,6 +243,9 @@ tick.sh --help
 | `--on-usage-filled=MODE` / `FACTORY_ON_USAGE_FILLED` | `backup`                                               | On quota/usage-filled failure: retry configured backup, then `FACTORY_FREE_MODEL` if distinct; or `skip`; or `fail`.                                                                             |
 | `--max-fix-sessions=N` / `FACTORY_MAX_FIX_SESSIONS`  | `1`                                                    | Max fix sessions per tick (serialized).                                                                                                                                                          |
 | `FACTORY_FREE_MODEL`                                 | `opencode-go/beam-free`                                | Last-resort model in backup mode.                                                                                                                                                                |
+| `FACTORY_PLAN_BATCH`                                 | `3`                                                    | Max planning sessions per tick.                                                                                                                                                                  |
+| `FACTORY_TICK_INTERVAL`                              | `3600`                                                 | Seconds between ticks; used with the tick start to compute the fallback time budget.                                                                                                             |
+| `FACTORY_FALLBACK_TIME_BUDGET`                       | `1200`                                                 | Skip backup/free fallback sessions when fewer than this many seconds remain before the next tick (`fallback_skipped` event).                                                                     |
 | `FACTORY_SESSION_TIMEOUT`                            | `3600`                                                 | Per-session timeout seconds (0 disables).                                                                                                                                                        |
 | `FACTORY_GH_RETRIES`                                 | `3`                                                    | Bounded retries for transient/rate-limited gh/git operations.                                                                                                                                    |
 | `FACTORY_CLAIM_TTL`                                  | `7200`                                                 | Claim lease TTL seconds.                                                                                                                                                                         |
@@ -373,6 +382,11 @@ record of who approved the exact guardrail content.
   timeout; fix/build/plan sessions are not run concurrently in one tick. Runtime
   worktrees/state created by agents under the factory worktree are per-issue
   artifacts managed by the session prompts and preserved on failure/interruption.
+- **Concurrency decision (deferred):** running two builds in different areas in
+  separate worktrees was considered to raise throughput. It is not enabled yet:
+  it depends on the isolated runtime/claim work tracked by I-032 and I-034. Until
+  those land, sessions stay serialized within a tick to avoid shared-worktree
+  races. Revisit once both issues are complete and record the outcome here.
 - **Prompt files:** written with restrictive permissions under the session log
   dir and deleted after the session attempt (ephemeral runtime input).
 - **Session logs:** `FACTORY_SESSION_LOG_DIR/factory-<kind>-<ref>.log`.
