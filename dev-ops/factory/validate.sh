@@ -19,6 +19,7 @@ run bash -n dev-ops/factory/tick.sh
 run bash -n dev-ops/factory/setup-bot.sh
 run bash -n dev-ops/factory/nightly-cleanup.sh
 run bash dev-ops/scripts/tests/test-tick-planning.sh
+run bash dev-ops/scripts/tests/test-tick-idempotency.sh
 run bash dev-ops/scripts/tests/test-tick-trust-filter.sh
 run bash dev-ops/scripts/tests/test-tick-app-token.sh
 run bash dev-ops/scripts/tests/test-tick-sandbox.sh
