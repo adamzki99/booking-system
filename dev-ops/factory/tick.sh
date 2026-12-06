@@ -22,6 +22,9 @@ RECONCILE_IN_DRY_RUN=0
 TICK_RC=0
 TICK_LOCK_SKIPPED=0
 INFRA_FAILURE=0
+# Set by open_factory_pr_for_issue so callers observe the result without a
+# command substitution, which would hide INFRA_FAILURE in a subshell.
+OPEN_FACTORY_PR=""
 USAGE_FILLED_REASON=""
 ON_USAGE_FILLED="${FACTORY_ON_USAGE_FILLED:-backup}"
 MAX_FIX_SESSIONS="${FACTORY_MAX_FIX_SESSIONS:-1}"
@@ -670,16 +673,22 @@ for _created, prnum, issue, sha, rkey, marker in sorted(rows):
 PYEOF
 }
 
+# Marker checks return 0 when found, 1 when absent and 2 when the state cannot
+# be determined. An unset FACTORY_LOGIN trusts no marker.
 has_marker() {
-  local marker_json
-  marker_json="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$2")"
-  if ! gh_run_capture "has_marker_issue" gh issue view "$1" --json comments \
-    --jq "[.comments[].body | contains($marker_json)] | any"; then
-    case "${GH_CATEGORY:-}" in auth|permission|rate_limit|transient) INFRA_FAILURE=1 ;; esac
-    echo "false"
-    return 0
+  local found
+  if ! gh_run_capture "has_marker_issue" gh issue view "$1" --json comments; then
+    INFRA_FAILURE=1
+    return 2
   fi
-  printf '%s\n' "${GH_OUT:-false}"
+  found="$(printf '%s' "${GH_OUT:-}" | python3 -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import factory
+payload = json.load(sys.stdin)
+print("true" if factory.has_marker_comments(payload.get("comments", []), sys.argv[2], sys.argv[3]) else "false")
+' "$SCRIPT_DIR/lib" "$2" "$FACTORY_LOGIN")" || { INFRA_FAILURE=1; return 2; }
+  [[ "$found" == "true" ]]
 }
 
 # Plan markers are authoritative only when written by the configured factory
@@ -701,15 +710,19 @@ print("true" if factory.has_marker_comments(payload.get("comments", []), sys.arg
 }
 
 has_pr_marker() {
-  local marker_json
-  marker_json="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$2")"
-  if ! gh_run_capture "has_pr_marker" gh pr view "$1" --json comments \
-    --jq "[.comments[].body | contains($marker_json)] | any"; then
-    case "${GH_CATEGORY:-}" in auth|permission|rate_limit|transient) INFRA_FAILURE=1 ;; esac
-    echo "false"
-    return 0
+  local found
+  if ! gh_run_capture "has_pr_marker" gh pr view "$1" --json comments; then
+    INFRA_FAILURE=1
+    return 2
   fi
-  printf '%s\n' "${GH_OUT:-false}"
+  found="$(printf '%s' "${GH_OUT:-}" | python3 -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import factory
+payload = json.load(sys.stdin)
+print("true" if factory.has_marker_comments(payload.get("comments", []), sys.argv[2], sys.argv[3]) else "false")
+' "$SCRIPT_DIR/lib" "$2" "$FACTORY_LOGIN")" || { INFRA_FAILURE=1; return 2; }
+  [[ "$found" == "true" ]]
 }
 
 issue_labels() {
@@ -720,12 +733,15 @@ issue_labels() {
   printf '%s\n' "$GH_OUT"
 }
 
+# Sets OPEN_FACTORY_PR on success. Returns 2 on an unknown state so the caller
+# skips the candidate without hiding the infrastructure failure in a subshell.
 open_factory_pr_for_issue() {
+  OPEN_FACTORY_PR=""
   if ! gh_run_capture "open_factory_pr_for_issue" gh pr list --state open --head "factory/issue-$1" --json number --jq '.[0].number // empty'; then
-    case "${GH_CATEGORY:-}" in auth|permission|rate_limit|transient) INFRA_FAILURE=1 ;; esac
-    return 1
+    INFRA_FAILURE=1
+    return 2
   fi
-  printf '%s\n' "$GH_OUT"
+  OPEN_FACTORY_PR="${GH_OUT:-}"
 }
 
 model_for_labels() {
@@ -1888,15 +1904,31 @@ if [[ "$MAX_FIX_SESSIONS" -gt 0 ]]; then
   while IFS=$'\t' read -r pr_number issue_number head_sha reasons marker; do
     [[ -z "$pr_number" ]] && continue
     [[ "$fix_count" -ge "$MAX_FIX_SESSIONS" ]] && break
-    if [[ "$(has_pr_marker "$pr_number" "$marker")" == "true" ]]; then
+    if has_pr_marker "$pr_number" "$marker"; then
       log "PR #$pr_number already attempted for head $head_sha ($reasons); skipping"
       emit_event marker_skip pr="$pr_number" reason="already attempted"
       continue
+    else
+      fix_pr_marker_rc=$?
+      if [[ "$fix_pr_marker_rc" -eq 2 ]]; then
+        log "could not determine PR marker state for #$pr_number; skipping"
+        emit_event marker_skip pr="$pr_number" reason="PR marker state unknown"
+        INFRA_FAILURE=1
+        continue
+      fi
     fi
-    if [[ "$(has_marker "$issue_number" "$BUILD_MARKER")" == "true" ]]; then
+    if has_marker "$issue_number" "$BUILD_MARKER"; then
       log "issue #$issue_number already built; skipping fix for PR #$pr_number"
       emit_event marker_skip issue="$issue_number" pr="$pr_number" reason="already built"
       continue
+    else
+      fix_build_marker_rc=$?
+      if [[ "$fix_build_marker_rc" -eq 2 ]]; then
+        log "could not determine build marker state for #$issue_number; skipping fix for PR #$pr_number"
+        emit_event marker_skip issue="$issue_number" pr="$pr_number" reason="build marker state unknown"
+        INFRA_FAILURE=1
+        continue
+      fi
     fi
     claim_key="fix-${pr_number}-${head_sha}-${reasons}"
     claim_dir=""
@@ -2019,18 +2051,26 @@ rm -f "$build_err"
 
 while IFS= read -r candidate; do
   [[ -z "$candidate" ]] && continue
-  if [[ "$(has_marker "$candidate" "$BUILD_MARKER")" == "true" ]]; then
+  if has_marker "$candidate" "$BUILD_MARKER"; then
     log "issue #$candidate already built (marker present); skipping"
     emit_event marker_skip issue="$candidate" reason="already built"
     continue
+  else
+    build_marker_rc=$?
+    if [[ "$build_marker_rc" -eq 2 ]]; then
+      log "could not determine build marker state for #$candidate; skipping"
+      emit_event marker_skip issue="$candidate" reason="build marker state unknown"
+      INFRA_FAILURE=1
+      continue
+    fi
   fi
-  open_pr=""
-  if ! open_pr="$(open_factory_pr_for_issue "$candidate")"; then
+  if ! open_factory_pr_for_issue "$candidate"; then
     log "could not determine open factory PR state for #$candidate; skipping candidate"
     emit_event marker_skip issue="$candidate" reason="open factory PR state unknown"
+    INFRA_FAILURE=1
     continue
   fi
-  if [[ -n "$open_pr" ]]; then
+  if [[ -n "$OPEN_FACTORY_PR" ]]; then
     log "issue #$candidate has an open factory PR; skipping new build"
     emit_event marker_skip issue="$candidate" reason="open factory PR"
     continue
