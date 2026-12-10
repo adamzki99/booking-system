@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "@types/node": "24.10.1",
     "eslint-plugin-playwright": "2.12.2",
     "oxlint": "1.95.0",
