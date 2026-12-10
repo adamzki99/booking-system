@@ -45,7 +45,7 @@ services:
       - factory-monitoring-net
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.10.4.207
+    image: clickhouse/clickhouse-server:26.11.8.18
     restart: unless-stopped
     depends_on:
       check-env:
@@ -79,7 +79,7 @@ services:
       - factory-monitoring-net
 
   clickhouse-init:
-    image: clickhouse/clickhouse-server:26.10.4.207
+    image: clickhouse/clickhouse-server:26.11.8.18
     restart: "no"
     depends_on:
       clickhouse:
@@ -97,7 +97,7 @@ services:
       - factory-monitoring-net
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.165.0
+    image: otel/opentelemetry-collector-contrib:0.166.0
     user: "0:0"
     restart: unless-stopped
     depends_on:
@@ -193,7 +193,7 @@ services:
       - factory-monitoring-net
 
   grafana:
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.2
     restart: unless-stopped
     depends_on:
       check-env:
@@ -305,7 +305,7 @@ services:
       - factory-monitoring-net
 
   langfuse-redis:
-    image: redis:8.0.0
+    image: redis:8.12.0
     profiles: ["langfuse"]
     restart: unless-stopped
     depends_on:
@@ -374,7 +374,7 @@ services:
       - factory-monitoring-net
 
   langfuse-worker:
-    image: langfuse/langfuse-worker:4.82.0
+    image: langfuse/langfuse-worker:4.92.0
     profiles: ["langfuse"]
     restart: unless-stopped
     depends_on:
@@ -448,7 +448,7 @@ services:
       - factory-monitoring-net
 
   langfuse-web:
-    image: langfuse/langfuse:4.82.0
+    image: langfuse/langfuse:4.92.0
     profiles: ["langfuse"]
     restart: unless-stopped
     depends_on:
