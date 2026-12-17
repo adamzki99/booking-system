@@ -46,6 +46,8 @@ ENV PATH="/opt/opencode/bin:${PATH}"
 WORKDIR /opt/factory
 COPY dev-ops/factory/requirements.txt /tmp/factory-requirements.txt
 RUN python3 -m pip install --no-cache-dir -r /tmp/factory-requirements.txt && rm -f /tmp/factory-requirements.txt
+COPY dev-ops/factory/temporal/requirements.txt /tmp/factory-temporal-requirements.txt
+RUN python3 -m pip install --no-cache-dir -r /tmp/factory-temporal-requirements.txt && rm -f /tmp/factory-temporal-requirements.txt
 
 COPY dev-ops/factory/docker/ticker-entrypoint.sh /usr/local/bin/factory-ticker-entrypoint
 COPY dev-ops/factory/docker/worker-entrypoint.sh /usr/local/bin/factory-worker-entrypoint

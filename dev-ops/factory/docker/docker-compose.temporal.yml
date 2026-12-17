@@ -1,0 +1,84 @@
+name: booking-system-factory
+
+# Opt-in Temporal stack for factory shadow mode. Use alongside the base compose:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.temporal.yml \
+#     up -d --build
+#
+# Start/stop and resource expectations are documented in README.md.
+
+services:
+  temporal-postgresql:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_DB: temporal
+    volumes:
+      - temporal-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal -d temporal"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    depends_on:
+      temporal-postgresql:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: temporal
+      POSTGRES_SEEDS: temporal-postgresql
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+    ports:
+      - "7233:7233"
+    restart: unless-stopped
+
+  temporal-ui:
+    image: temporalio/ui:2.34.0
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:8233
+    ports:
+      - "8233:8080"
+    restart: unless-stopped
+
+  temporal-namespace:
+    image: temporalio/admin-tools:1.25.2
+    depends_on:
+      - temporal
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 60); do
+          temporal operator namespace describe --address temporal:7233 --namespace factory >/dev/null 2>&1 && exit 0
+          temporal operator namespace create --address temporal:7233 --namespace factory >/dev/null 2>&1 && exit 0
+          sleep 2
+        done
+        echo "failed to create Temporal namespace factory" >&2
+        exit 1
+    restart: "no"
+
+  ticker:
+    depends_on:
+      temporal-namespace:
+        condition: service_completed_successfully
+    environment:
+      FACTORY_ORCHESTRATOR: ${FACTORY_ORCHESTRATOR:-tick}
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: factory
+      TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-factory-control}
+      TEMPORAL_SCHEDULE_ID: ${TEMPORAL_SCHEDULE_ID:-factory-shadow-tick}
+      FACTORY_TEMPORAL_SHADOW_LOG: ${FACTORY_TEMPORAL_SHADOW_LOG:-/var/lib/factory/temporal/shadow-decisions.jsonl}
+    volumes:
+      - temporal-shadow:/var/lib/factory/temporal
+
+volumes:
+  temporal-postgres-data:
+  temporal-shadow:

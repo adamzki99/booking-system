@@ -1,17 +1,31 @@
-"""Phase 0 Minimal TickWorkflow.
+"""Temporal factory workflows.
 
-The workflow is decision-only: it selects one ref deterministically, invokes
-the RunSession activity with explicit timeouts, and records the typed result.
-All I/O stays inside activities.
+``TickWorkflow`` is the Phase 0 minimal workflow: it selects one ref
+deterministically, invokes the RunSession activity with explicit timeouts, and
+records the typed result. ``ShadowTickWorkflow`` is the Phase 1 shadow path: it
+performs discovery only, records what tick.sh would select, and never calls
+RunSession. All I/O stays inside activities.
 """
 
+import asyncio
 from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from .models import RunSessionInput, RunSessionResult, TickInput, TickResult
+    from .models import (
+        FixCandidate,
+        RunSessionInput,
+        RunSessionResult,
+        ShadowCandidates,
+        ShadowDecision,
+        ShadowDiscoveryInput,
+        ShadowSelection,
+        ShadowSelectionInput,
+        TickInput,
+        TickResult,
+    )
 
 
 def select_ref(refs: list[str]) -> str | None:
@@ -65,3 +79,90 @@ class TickWorkflow:
     def result(self) -> TickResult | None:
         """Return the last recorded typed result, if any."""
         return self._result
+
+
+@workflow.defn
+class ShadowTickWorkflow:
+    """Read-only shadow tick: discover candidates, select, record the decision.
+
+    The workflow never invokes ``RunSession``. ``tick.sh`` remains the only
+    mutating path; this workflow exists to compare what Temporal would select
+    against what tick.sh selects during the shadow period.
+    """
+
+    def __init__(self) -> None:
+        self._decision: ShadowDecision | None = None
+
+    @workflow.run
+    async def run(self, input: ShadowDiscoveryInput) -> ShadowDecision:
+        retry = RetryPolicy(maximum_attempts=3)
+        timeout = timedelta(minutes=2)
+        plan_candidates, build_candidates, fix_candidates = await asyncio.gather(
+            workflow.execute_activity(
+                "DiscoverPlanCandidates",
+                input,
+                start_to_close_timeout=timeout,
+                retry_policy=retry,
+                result_type=list[int],
+            ),
+            workflow.execute_activity(
+                "DiscoverBuildCandidates",
+                input,
+                start_to_close_timeout=timeout,
+                retry_policy=retry,
+                result_type=list[int],
+            ),
+            workflow.execute_activity(
+                "DiscoverFixCandidates",
+                input,
+                start_to_close_timeout=timeout,
+                retry_policy=retry,
+                result_type=list[FixCandidate],
+            ),
+        )
+        candidates = ShadowCandidates(
+            plan=list(plan_candidates),
+            build=list(build_candidates),
+            fix=list(fix_candidates),
+        )
+        selection = await workflow.execute_activity(
+            "EvaluateShadowSelection",
+            ShadowSelectionInput(
+                candidates=candidates,
+                max_fix_sessions=input.max_fix_sessions,
+            ),
+            start_to_close_timeout=timeout,
+            retry_policy=retry,
+            result_type=ShadowSelection,
+        )
+        decision = ShadowDecision(
+            schema_version=1,
+            timestamp=workflow.now().isoformat(),
+            workflow_id=workflow.info().workflow_id,
+            candidates=candidates,
+            selected=selection.selected,
+            skip_reasons=selection.skip_reasons,
+            models=selection.models,
+            mutated_github=False,
+        )
+        await workflow.execute_activity(
+            "RecordShadowDecision",
+            decision,
+            start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=retry,
+        )
+        self._decision = decision
+        workflow.logger.info(
+            "shadow tick recorded: plan=%s build=%s fix=%s"
+            % (
+                decision.selected.plan,
+                decision.selected.build,
+                decision.selected.fix,
+            )
+        )
+        return decision
+
+    @workflow.query
+    def decision(self) -> ShadowDecision | None:
+        """Return the last recorded shadow decision, if any."""
+        return self._decision

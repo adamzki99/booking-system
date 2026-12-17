@@ -430,29 +430,10 @@ import json, sys
 sys.path.insert(0, sys.argv[1])
 import factory
 text = sys.stdin.read()
-decoder = json.JSONDecoder()
-idx = 0
-issues = []
-while idx < len(text):
-    while idx < len(text) and text[idx].isspace():
-        idx += 1
-    if idx >= len(text):
-        break
-    document, idx = decoder.raw_decode(text, idx)
-    if not isinstance(document, list):
-        raise ValueError("issues response is not a list")
-    if document and isinstance(document[0], list):
-        for page in document:
-            if not isinstance(page, list):
-                raise ValueError("issues page is not a list")
-            issues.extend(page)
-    else:
-        issues.extend(document)
-issues = [issue for issue in issues if isinstance(issue, dict) and "pull_request" not in issue]
-issues = factory.filter_trusted_issues(issues, sys.argv[2])
-for issue in sorted(issues, key=lambda item: (item.get("created_at") or item.get("createdAt") or "9999", item["number"])):
-    if not issue.get("labels"):
-        print(issue["number"])
+documents = factory.parse_json_documents(text)
+issues = factory.flatten_issue_pages(documents)
+for number in factory.unlabeled_issue_numbers(issues, sys.argv[2]):
+    print(number)
 ' "$SCRIPT_DIR/lib" "$(trusted_logins)"; then
     INFRA_FAILURE=1
     return 1

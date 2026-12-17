@@ -201,6 +201,34 @@ def test_prioritize_issues():
     out = factory.prioritize_issues(issues, prio)
     assert out == [1, 2]
 
+
+def test_unlabeled_issue_numbers_filters_and_sorts():
+    issues = [
+        {"number": 3, "created_at": "2026-01-03T00:00:00Z", "user": {"login": "owner"}, "labels": []},
+        {"number": 1, "createdAt": "2026-01-01", "author": {"login": "owner"}, "labels": []},
+        {"number": 2, "createdAt": "2026-01-02", "author": {"login": "owner"}, "labels": [{"name": "bug"}]},
+        {"number": 4, "createdAt": "2026-01-04", "author": {"login": "outsider"}, "labels": []},
+        {"number": 5, "createdAt": "2026-01-05", "author": {"login": "owner"}, "pull_request": {}, "labels": []},
+        None,
+    ]
+
+    assert factory.unlabeled_issue_numbers(issues, "owner") == [1, 3]
+    assert factory.unlabeled_issue_numbers(issues, "") == []
+
+
+def test_parse_json_documents_and_flatten_issue_pages():
+    text = '[[{"number": 1}], [{"number": 2}]]\n[{"number": 3}]'
+    documents = factory.parse_json_documents(text)
+    assert len(documents) == 2
+    assert [issue["number"] for issue in factory.flatten_issue_pages(documents)] == [1, 2, 3]
+    assert factory.parse_json_documents("") == []
+    try:
+        factory.parse_json_documents("{}")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected ValueError for non-list document")
+
 def test_has_marker_comments():
     comments = [{"body": "x <!-- factory:plan --> y"}]
     assert factory.has_marker_comments(comments, "<!-- factory:plan -->")

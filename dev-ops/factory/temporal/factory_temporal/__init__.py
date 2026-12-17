@@ -1,6 +1,7 @@
-"""Phase 0 Temporal spike package for the factory.
+"""Temporal factory package (Phase 0 spike and Phase 1 shadow mode).
 
 Import concrete modules directly (``factory_temporal.workflows``,
-``factory_temporal.activities``) so the workflow sandbox does not import the
-activity module with its subprocess and filesystem dependencies.
+``factory_temporal.activities``, ``factory_temporal.discovery``) so the
+workflow sandbox does not import activity modules with their subprocess and
+filesystem dependencies.
 """

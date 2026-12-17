@@ -507,20 +507,25 @@ planning model. `owner approved` is the owner-only build gate.
 each entry requires a non-empty `model`; optional `backup_model`/`backup` may be
 set for quota fallback.
 
-## Temporal orchestration spike (Phase 0)
+## Temporal orchestration (Phase 0 spike and Phase 1 shadow mode)
 
-Issue #498 evaluates moving factory orchestration onto Temporal. The Phase 0
-spike lives under [`temporal/`](temporal/README.md): a Python worker service
-with `TickWorkflow`, a `RunSession` activity wrapping the fake opencode script,
-time-skipping workflow/activity tests, a replay test, and a local dev server
-workflow. It does not touch `tick.sh`, claims, markers, cron, or Docker/DinD.
-See [`temporal/README.md`](temporal/README.md) for the provisional language and
-location decision, dev server/worker/test commands, and Phase 0 scope.
+Issue #498 evaluates moving factory orchestration onto Temporal. The work lives
+under [`temporal/`](temporal/README.md): a Python worker service with
+`TickWorkflow`, a `RunSession` activity wrapping the fake opencode script,
+time-skipping workflow/activity tests, replay tests, an opt-in compose stack
+(`docker/docker-compose.temporal.yml`), and a read-only shadow mode behind
+`FACTORY_ORCHESTRATOR=shadow`. `FACTORY_ORCHESTRATOR=tick` remains the default
+and `tick.sh` remains the only mutating path; shadow mode does not touch
+claims, markers, prompts, `models.yaml`, the sandbox, or the egress proxy. See
+[`temporal/README.md`](temporal/README.md) for the provisional decisions,
+compose start/stop commands, shadow record format, comparison tooling, and the
+one-week shadow runbook.
 
 ## Files
 
 - `tick.sh` - factory tick orchestrator.
-- `temporal/` - Phase 0 Temporal orchestration spike (see [`temporal/README.md`](temporal/README.md)).
+- `orchestrator.sh` - `FACTORY_ORCHESTRATOR` wrapper used by the Docker ticker.
+- `temporal/` - Temporal spike and shadow mode (see [`temporal/README.md`](temporal/README.md)).
 - `setup-bot.sh` - guided GitHub App, Git identity, dependency, and cron setup.
 - `requirements.txt` - Python dependencies for token minting and ticks.
 - `models.yaml` - label→model mapping.
