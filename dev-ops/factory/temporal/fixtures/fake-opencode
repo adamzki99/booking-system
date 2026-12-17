@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Fake opencode CLI for the Phase 0 Temporal spike.
+# Emits a scripted JSON stream and scripted exit code. No network, no secrets.
+set -euo pipefail
+
+scenario="${FAKE_OPENCODE_SCENARIO:-success}"
+if [[ "${1:-}" == "--scenario" ]]; then
+  scenario="${2:-success}"
+fi
+
+session_id="${FAKE_OPENCODE_SESSION_ID:-ses_fake_success}"
+
+emit_success_stream() {
+  printf '{"type":"step_start","sessionID":"%s"}\n' "$session_id"
+  printf '{"type":"tool_use","sessionID":"%s","part":{"tool":"read","state":{"status":"completed"}}}\n' "$session_id"
+  printf '{"type":"step_finish","sessionID":"%s","part":{"tokens":{"input":120,"output":30,"reasoning":5,"cache":{"read":10,"write":0}},"cost":0.0125}}\n' "$session_id"
+}
+
+case "$scenario" in
+  success)
+    emit_success_stream
+    exit 0
+    ;;
+  failure)
+    emit_success_stream
+    printf 'Error: fake session failed\n' >&2
+    exit 1
+    ;;
+  usage_filled)
+    printf '{"type":"error","sessionID":"%s","error":{"type":"usage_limit","status":429}}\n' "$session_id"
+    printf 'Error: usage limit exceeded for fake model\n' >&2
+    exit 1
+    ;;
+  structured_error)
+    printf '{"type":"error","sessionID":"%s","error":{"type":"provider_error","status":500}}\n' "$session_id"
+    printf 'opencode error: provider failed\n' >&2
+    exit 0
+    ;;
+  sleep)
+    sleep_seconds="${FAKE_OPENCODE_SLEEP_SECONDS:-5}"
+    if [[ -n "${FAKE_OPENCODE_PID_FILE:-}" ]]; then
+      sleep "$sleep_seconds" &
+      child=$!
+      printf '%s\n%s\n' "$$" "$child" > "$FAKE_OPENCODE_PID_FILE"
+      wait "$child"
+    else
+      sleep "$sleep_seconds"
+    fi
+    emit_success_stream
+    exit 0
+    ;;
+  *)
+    printf 'fake-opencode: unknown scenario: %s\n' "$scenario" >&2
+    exit 2
+    ;;
+esac

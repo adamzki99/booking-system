@@ -26,7 +26,7 @@ jobs:
       - name: Install validation dependencies
         run: |
           python3 -m pip install --upgrade pip
-          python3 -m pip install pyyaml pytest
+          python3 -m pip install pyyaml pytest -r dev-ops/factory/temporal/requirements.txt
 
       - name: Run factory validation
         run: dev-ops/factory/validate.sh
