@@ -507,9 +507,20 @@ planning model. `owner approved` is the owner-only build gate.
 each entry requires a non-empty `model`; optional `backup_model`/`backup` may be
 set for quota fallback.
 
+## Temporal orchestration spike (Phase 0)
+
+Issue #498 evaluates moving factory orchestration onto Temporal. The Phase 0
+spike lives under [`temporal/`](temporal/README.md): a Python worker service
+with `TickWorkflow`, a `RunSession` activity wrapping the fake opencode script,
+time-skipping workflow/activity tests, a replay test, and a local dev server
+workflow. It does not touch `tick.sh`, claims, markers, cron, or Docker/DinD.
+See [`temporal/README.md`](temporal/README.md) for the provisional language and
+location decision, dev server/worker/test commands, and Phase 0 scope.
+
 ## Files
 
 - `tick.sh` - factory tick orchestrator.
+- `temporal/` - Phase 0 Temporal orchestration spike (see [`temporal/README.md`](temporal/README.md)).
 - `setup-bot.sh` - guided GitHub App, Git identity, dependency, and cron setup.
 - `requirements.txt` - Python dependencies for token minting and ticks.
 - `models.yaml` - label→model mapping.

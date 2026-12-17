@@ -61,6 +61,8 @@ else
   fail=1
 fi
 
+run bash dev-ops/factory/temporal/validate.sh
+
 run bash dev-ops/scripts/tests/test-tick-observability.sh
 
 if [[ $fail -ne 0 ]]; then
