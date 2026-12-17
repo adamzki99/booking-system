@@ -8,6 +8,19 @@ log() { printf '[factory-ticker] %s\n' "$*"; }
 
 FACTORY_SCHEDULE="${FACTORY_SCHEDULE:-0 * * * *}"
 FACTORY_TICK_ARGS="${FACTORY_TICK_ARGS:-}"
+FACTORY_ORCHESTRATOR="${FACTORY_ORCHESTRATOR:-tick}"
+case "$FACTORY_ORCHESTRATOR" in
+  tick|shadow) ;;
+  active)
+    printf '[factory-ticker] ERROR: FACTORY_ORCHESTRATOR=active is not implemented in Phase 1; use tick or shadow\n' >&2
+    exit 2
+    ;;
+  *)
+    printf '[factory-ticker] ERROR: invalid FACTORY_ORCHESTRATOR: %s (expected tick or shadow)\n' "$FACTORY_ORCHESTRATOR" >&2
+    exit 2
+    ;;
+esac
+export FACTORY_ORCHESTRATOR
 FACTORY_WORKDIR="${FACTORY_WORKDIR:-/var/lib/factory}"
 FACTORY_LOG_FILE="${FACTORY_LOG_FILE:-/dev/null}"
 FACTORY_METRICS_DIR="${FACTORY_METRICS_DIR:-/tmp/factory-metrics}"
@@ -46,7 +59,7 @@ ENV_FILE="$FACTORY_WORKDIR/factory.env"
 {
   printenv | while IFS='=' read -r k _; do
     case "$k" in
-      FACTORY_*|GH_TOKEN|GITHUB_TOKEN|OPENCODE_*|OPENAI_*|ANTHROPIC_*|GOOGLE_*|GEMINI_*|OPENROUTER_*|AZURE_*|AWS_*|DOCKER_*|PATH|HOME)
+      FACTORY_*|GH_TOKEN|GITHUB_TOKEN|OPENCODE_*|OPENAI_*|ANTHROPIC_*|GOOGLE_*|GEMINI_*|OPENROUTER_*|AZURE_*|AWS_*|DOCKER_*|TEMPORAL_*|PATH|HOME)
         printf 'export %q=%q\n' "$k" "$(printenv "$k")" ;;
     esac
   done
@@ -75,7 +88,7 @@ run_tick() {
   cd "$FACTORY_REPO_DIR"
   git fetch --quiet origin main 2>/dev/null || true
   git checkout -f --detach origin/main >/dev/null 2>&1 || true
-  exec /bin/bash "$FACTORY_REPO_DIR/dev-ops/factory/tick.sh" ${FACTORY_TICK_ARGS}
+  exec /bin/bash "$FACTORY_REPO_DIR/dev-ops/factory/orchestrator.sh" run ${FACTORY_TICK_ARGS}
 }
 
 # Cron wrapper script.
@@ -86,18 +99,29 @@ set -euo pipefail
 cd "$FACTORY_REPO_DIR"
 git fetch --quiet origin main 2>/dev/null || true
 git checkout -f --detach origin/main >/dev/null 2>&1 || true
-exec /bin/bash "$FACTORY_REPO_DIR/dev-ops/factory/tick.sh" ${FACTORY_TICK_ARGS}
+exec /bin/bash "$FACTORY_REPO_DIR/dev-ops/factory/orchestrator.sh" run ${FACTORY_TICK_ARGS}
 WRAP
 chmod 700 "$FACTORY_WORKDIR/run-tick.sh"
 
 printf '%s %s\n' "$FACTORY_SCHEDULE" "$FACTORY_WORKDIR/run-tick.sh" > "$FACTORY_WORKDIR/crontab"
 chmod 0600 "$FACTORY_WORKDIR/crontab"
 
-log "ticker started (schedule: $FACTORY_SCHEDULE, runtime: $FACTORY_SESSION_RUNTIME, worker: $FACTORY_WORKER_IMAGE)"
+log "ticker started (schedule: $FACTORY_SCHEDULE, orchestrator: $FACTORY_ORCHESTRATOR, runtime: $FACTORY_SESSION_RUNTIME, worker: $FACTORY_WORKER_IMAGE)"
+
+if [[ "$FACTORY_ORCHESTRATOR" == "shadow" ]]; then
+  log "starting Temporal shadow worker"
+  /bin/bash "$FACTORY_REPO_DIR/dev-ops/factory/orchestrator.sh" shadow-worker &
+  shadow_worker_pid=$!
+  trap 'kill "$shadow_worker_pid" 2>/dev/null || true' EXIT TERM INT
+fi
 
 if [[ "${FACTORY_RUN_ON_STARTUP:-1}" == "1" ]]; then
   log "running startup tick"
   "$FACTORY_WORKDIR/run-tick.sh" || log "startup tick exited with $?"
 fi
 
-exec supercronic "$FACTORY_WORKDIR/crontab"
+if [[ "$FACTORY_ORCHESTRATOR" == "shadow" ]]; then
+  supercronic "$FACTORY_WORKDIR/crontab"
+else
+  exec supercronic "$FACTORY_WORKDIR/crontab"
+fi

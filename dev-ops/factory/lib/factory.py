@@ -377,6 +377,60 @@ def filter_trusted_issues(issues, trusted):
     ]
 
 
+def parse_json_documents(text):
+    """Parse one or more concatenated JSON documents from a stream."""
+    decoder = json.JSONDecoder()
+    idx = 0
+    documents = []
+    text = text or ""
+    while idx < len(text):
+        while idx < len(text) and text[idx].isspace():
+            idx += 1
+        if idx >= len(text):
+            break
+        document, idx = decoder.raw_decode(text, idx)
+        if not isinstance(document, list):
+            raise ValueError("issues response is not a list")
+        documents.append(document)
+    return documents
+
+
+def flatten_issue_pages(documents):
+    """Flatten concatenated ``gh api --paginate`` issue pages into one list."""
+    issues = []
+    for document in documents or []:
+        if document and isinstance(document[0], list):
+            for page in document:
+                if not isinstance(page, list):
+                    raise ValueError("issues page is not a list")
+                issues.extend(page)
+        else:
+            issues.extend(document)
+    return issues
+
+
+def unlabeled_issue_numbers(issues, trusted):
+    """Return trusted, unlabeled, non-PR issue numbers oldest-first.
+
+    Shared by ``tick.sh`` planning discovery and the Temporal shadow discovery
+    activity so both paths select the same candidates.
+    """
+    selected = [
+        issue for issue in issues or []
+        if isinstance(issue, dict)
+        and "pull_request" not in issue
+        and is_trusted_login(issue.get("author") or issue.get("user"), trusted)
+        and not issue.get("labels")
+    ]
+    selected.sort(
+        key=lambda item: (
+            item.get("created_at") or item.get("createdAt") or "9999",
+            item["number"],
+        )
+    )
+    return [item["number"] for item in selected]
+
+
 def build_prompt_context(body, comments, trusted):
     """Return a body plus trusted-author comments with attribution headers."""
     parts = [str(body).rstrip()] if body is not None and str(body).strip() else []
