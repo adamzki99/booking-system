@@ -90,12 +90,12 @@ run inside the compose stack.
 [`orchestrator.sh`](../orchestrator.sh), used by
 [`docker/ticker-entrypoint.sh`](../docker/ticker-entrypoint.sh).
 
-| Value | Behavior |
-| --- | --- |
-| `tick` (default) | `tick.sh` runs exactly as before. No Temporal worker or Schedule is started. |
-| `shadow` | `tick.sh` remains the only mutating path. The ticker also starts `shadow_worker.py`, which creates/uses the hourly Schedule with overlap `SKIP` and runs read-only discovery plus decision recording. |
-| `active` | Deliberately refused in Phase 1 (exit 2). Active Temporal orchestration is later work. |
-| anything else | Refused with a clear error (exit 2). |
+| Value            | Behavior                                                                                                                                                                                              |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tick` (default) | `tick.sh` runs exactly as before. No Temporal worker or Schedule is started.                                                                                                                          |
+| `shadow`         | `tick.sh` remains the only mutating path. The ticker also starts `shadow_worker.py`, which creates/uses the hourly Schedule with overlap `SKIP` and runs read-only discovery plus decision recording. |
+| `active`         | Deliberately refused in Phase 1 (exit 2). Active Temporal orchestration is later work.                                                                                                                |
+| anything else    | Refused with a clear error (exit 2).                                                                                                                                                                  |
 
 Shadow mode never invokes `RunSession`, never acquires claims, never writes
 markers, comments, labels, or PRs, and never edits issues. It reuses the
@@ -246,13 +246,13 @@ Example record (schema v1, provisional):
       }
     ]
   },
-  "selected": {"plan": [6], "build": 10, "fix": []},
+  "selected": { "plan": [6], "build": 10, "fix": [] },
   "skip_reasons": [
-    {"kind": "plan", "ref": "5", "reason": "already planned"},
-    {"kind": "fix", "ref": "20", "reason": "already attempted"}
+    { "kind": "plan", "ref": "5", "reason": "already planned" },
+    { "kind": "fix", "ref": "20", "reason": "already attempted" }
   ],
   "models": {
-    "plan:6": {"model": "m", "backup_model": "b", "tier_label": "default"},
+    "plan:6": { "model": "m", "backup_model": "b", "tier_label": "default" },
     "build:10": {
       "model": "backend-model",
       "backup_model": "b",
@@ -329,6 +329,7 @@ runs) while `tick.sh` continues to do the real work.
    Alternatively, compare against a production tick event log copy when a dry
    run is not available; note that production claims or sessions can create
    expected differences that must be explained.
+
 4. **Run the comparison daily.** Run `compare_shadow.sh` against the shadow
    decision log and the captured dry-run event log. Archive the report with
    the date. Investigate any divergence the same day:
