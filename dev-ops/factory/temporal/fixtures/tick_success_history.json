@@ -63,12 +63,7 @@
         "identity": "56257@fedora",
         "binaryChecksum": "43d9d77551acaf15b713921431f63818",
         "sdkMetadata": {
-          "coreUsedFlags": [
-            1,
-            4,
-            2,
-            3
-          ],
+          "coreUsedFlags": [1, 4, 2, 3],
           "sdkName": "temporal-python",
           "sdkVersion": "1.38.0"
         },
