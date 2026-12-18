@@ -958,3 +958,64 @@ def test_guardrail_verify_cli(tmp_path, capsys):
     out = capsys.readouterr().out
     assert rc == 1
     assert out.startswith("drift\tmanifest_mismatch\t")
+
+
+def test_filter_plan_labels_drops_owner_approved_and_unknown():
+    kept, rejected = factory.filter_plan_labels(
+        ["light-build-task", "owner approved", "backend", "made-up", "", "backend"]
+    )
+    assert kept == ["light-build-task", "backend"]
+    assert rejected == ["owner approved", "made-up"]
+
+
+def test_filter_plan_labels_keeps_all_allowlisted():
+    labels = [
+        "heavy-build-task",
+        "standard-build-task",
+        "light-build-task",
+        "trivial-task",
+        "backend",
+        "frontend",
+        "dev-ops",
+    ]
+    kept, rejected = factory.filter_plan_labels(labels)
+    assert kept == labels
+    assert rejected == []
+
+
+def test_filter_plan_labels_cli(tmp_path, capsys):
+    path = tmp_path / "plan-labels.txt"
+    path.write_text("light-build-task\nowner approved\nbackend\n", encoding="utf-8")
+    rc = factory.main(["factory.py", "filter-plan-labels", str(path)])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out.strip() == "light-build-task,backend"
+    assert captured.err.strip() == "owner approved"
+
+
+def test_latest_label_actor_uses_most_recent_event():
+    timeline = [
+        {"event": "labeled", "label": {"name": "owner approved"}, "actor": {"login": "owner"}},
+        {"event": "commented", "actor": {"login": "someone"}},
+        {"event": "labeled", "label": {"name": "backend"}, "actor": {"login": "factory-bot"}},
+        {"event": "labeled", "label": {"name": "owner approved"}, "actor": {"login": "factory-bot"}},
+    ]
+    assert factory.latest_label_actor(timeline, "owner approved") == "factory-bot"
+    assert factory.latest_label_actor(timeline, "frontend") == ""
+    assert factory.latest_label_actor([], "owner approved") == ""
+
+
+def test_approval_actor_allowed_requires_owner_and_not_factory():
+    assert factory.approval_actor_allowed("owner", "owner", "factory-bot") is True
+    assert factory.approval_actor_allowed("Owner", "owner", "factory-bot") is True
+    assert factory.approval_actor_allowed("factory-bot", "owner", "factory-bot") is False
+    assert factory.approval_actor_allowed("factory-bot[bot]", "owner", "factory-bot") is False
+    assert factory.approval_actor_allowed("outsider", "owner", "factory-bot") is False
+    assert factory.approval_actor_allowed("", "owner", "factory-bot") is False
+
+
+def test_approval_actor_allowed_single_identity_still_accepts_owner():
+    # Until the owner and factory identities are separated they are the same
+    # account; third-party approvals are still rejected.
+    assert factory.approval_actor_allowed("owner", "owner", "owner") is True
+    assert factory.approval_actor_allowed("outsider", "owner", "owner") is False

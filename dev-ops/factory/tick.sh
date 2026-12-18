@@ -869,6 +869,44 @@ prompt_context() { # $1 issue number, optional $2 pr number
 }
 
 # prompts (abbreviated here but included)
+PLAN_LABELS_FILE="plan-labels.txt"
+
+# Apply the planner's proposed labels from the session worktree. The planner
+# cannot edit issues; it writes plan-labels.txt and the orchestrator applies
+# only the allowlisted tier/area labels. owner approved is always refused.
+apply_plan_labels() { # $1 issue number
+  local issue="$1" file="$FACTORY_WORKTREE/$PLAN_LABELS_FILE" kept rejected tmp
+  if [[ ! -f "$file" ]]; then
+    log "planner wrote no $PLAN_LABELS_FILE for #$issue; no labels applied"
+    emit_event plan_labels_missing issue="$issue"
+    return 0
+  fi
+  tmp="$(mktemp)"
+  if ! kept="$(python3 "$SCRIPT_DIR/lib/factory.py" filter-plan-labels "$file" 2>"$tmp")"; then
+    log "could not read $PLAN_LABELS_FILE for #$issue; no labels applied"
+    emit_event plan_labels_invalid issue="$issue"
+    rm -f "$file" "$tmp"
+    return 0
+  fi
+  rejected="$(cat "$tmp" 2>/dev/null || true)"
+  rm -f "$file" "$tmp"
+  if [[ -n "$rejected" ]]; then
+    log "refusing planner labels for #$issue: $rejected"
+    emit_event plan_labels_rejected issue="$issue" labels="$rejected"
+  fi
+  if [[ -z "$kept" ]]; then
+    log "no allowlisted planner labels for #$issue"
+    return 0
+  fi
+  if ! gh_run_capture "apply_plan_labels" gh issue edit "$issue" --add-label "$kept"; then
+    log "could not apply planner labels to #$issue: $kept"
+    emit_event plan_labels_failed issue="$issue" labels="$kept"
+    return 1
+  fi
+  log "applied planner labels to #$issue: $kept"
+  emit_event plan_labels_applied issue="$issue" labels="$kept"
+}
+
 plan_prompt() { # $1 issue number
   cat << EOF
 You are the planning agent of this software factory. Turn GitHub issue #$1
@@ -880,9 +918,12 @@ into a planned, categorized issue.
 
 $PLAN_MARKER
 
-3. Categorize the issue with labels (see gh label list). If the task is
-   large, also add the heavy-build-task label. Never add the
-   "$APPROVED_LABEL" label - only the repository owner applies it.
+3. Categorize the issue by writing labels, one per line, to
+   $PLAN_LABELS_FILE in the current working directory. Do not run
+   gh issue edit: the orchestrator applies the labels. Allowed labels:
+   heavy-build-task, standard-build-task, light-build-task, trivial-task,
+   backend, frontend, dev-ops. Never write "$APPROVED_LABEL" - only the
+   repository owner applies it, and the orchestrator refuses it.
 
 Do not modify any code or files. Use the skills listed in the Skills section
 of .opencode/agents/planner.md; there is no user to ask, so put open
@@ -1889,10 +1930,14 @@ run_plan_action() {
     return 0
   fi
   emit_event issue.assigned issue_id="$issue" kind="plan" agent_id="planner"
-  start_session "plan" "$issue" "" "factory: plan issue #$issue" "$model" "$backup_model" "$base_prompt
+  if start_session "plan" "$issue" "" "factory: plan issue #$issue" "$model" "$backup_model" "$base_prompt
 
 Context (issue body and trusted comments):
-$context" "${tier_label:-default}" "" || TICK_RC=1
+$context" "${tier_label:-default}" ""; then
+    apply_plan_labels "$issue" || TICK_RC=1
+  else
+    TICK_RC=1
+  fi
   release_claim "$plan_claim"
 }
 

@@ -103,6 +103,8 @@ elif args[:2] == ["label", "list"]:
     print(json.dumps([{"name": "owner approved"}, {"name": "plan-task"}]))
 elif args[:2] == ["api", "graphql"]:
     print(json.dumps({"data": {"user": {"projectsV2": {"nodes": []}}, "organization": {"projectsV2": {"nodes": []}}}}))
+elif args and args[0] == "api" and any("timeline" in arg for arg in args):
+    print(json.dumps(fixture.get("timeline", [])))
 elif args and args[0] == "api" and any("issues?" in arg for arg in args):
     if "--slurp" in args:
         print("unknown flag: --slurp", file=sys.stderr)
@@ -298,6 +300,9 @@ cat > "$tmp/build-slot.json" <<'JSON'
   "build_issues": [
     {"number": 10, "createdAt": "2026-01-04"}
   ],
+  "timeline": [
+    {"event": "labeled", "label": {"name": "owner approved"}, "actor": {"login": "owner"}}
+  ],
   "prs": []
 }
 JSON
@@ -315,6 +320,9 @@ cat > "$tmp/open-pr-build-slot.json" <<'JSON'
   ],
   "build_issues": [
     {"number": 10, "createdAt": "2026-01-04"}
+  ],
+  "timeline": [
+    {"event": "labeled", "label": {"name": "owner approved"}, "actor": {"login": "owner"}}
   ],
   "prs": [
     {"number": 100, "headRefName": "factory/issue-10", "headRefOid": "abc", "isDraft": true, "reviewDecision": "", "mergeable": "MERGEABLE", "statusCheckRollup": [], "createdAt": "2026-01-05"}
