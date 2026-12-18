@@ -95,13 +95,15 @@ denies after it, because the last matching rule wins.
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `builder`  | `edit`; `reviewer` subagent; git status, diff, log, show, fetch, add, commit, checkout, worktree; `git push origin factory/*`; `gh pr list/create/checks/ready/comment/diff`; `gh run view`; `go test/vet/build`; `npm`; `python3`; `pytest`; `bash dev-ops/*` | `webfetch`, `websearch`, `gh api*`, `gh issue view*`, `gh pr view*`, `gh pr merge*`, `rm *`, `curl *`, `docker *`, `git push -f*`, `git push --force*`, `git push origin main*`, `*.env` |
 | `fixer`    | builder allows plus `git rebase*` and `git push --force-with-lease*`                                                                                                                                                                                           | same as `builder`                                                                                                                                                                        |
-| `planner`  | read-only git; `ls`; `gh issue list/comment/edit`; `gh label list`; `gh pr list`                                                                                                                                                                               | `edit`, `gh issue view*`, `gh pr view*`, `gh api*`, `gh pr merge*`, `*.env`                                                                                                              |
+| `planner`  | read-only git; `ls`; `gh issue list/comment/create`; `gh label list`; `gh pr list`; writes `plan-labels.txt`                                                                                                                                                   | `edit`, `gh issue view*`, `gh pr view*`, `gh api*`, `gh pr merge*`, `*.env`                                                                                                              |
 | `reviewer` | read-only git; `ls`; `gh pr diff/checks/list`                                                                                                                                                                                                                  | `edit`, `gh issue view*`, `gh pr view*`, `gh api*`, `gh pr merge*`, `*.env`                                                                                                              |
 
 `gh pr view` and `gh issue view` are denied because the orchestrator supplies
 issue and PR context. `gh pr merge` is denied until the merge decision moves to
-the orchestrator (I-019). The planner's `gh issue edit` remains until I-018
-moves labeling to the orchestrator.
+the orchestrator (I-019). The planner cannot edit issues: it writes
+`plan-labels.txt` in the session worktree and `tick.sh` applies only the
+allowlisted tier/area labels, so `owner approved` can never be applied by an
+agent.
 
 The workflow text in `tick.sh` and in the builder and fixer bodies still
 mentions `gh pr view` and merging. That text is updated when I-019 moves the
@@ -177,8 +179,9 @@ Then `command -v gopls typescript-language-server` prints:
      issues. Eligible issues must have an `## Acceptance Criteria` section with
      at least one measurable checkbox (gated by
      `dev-ops/scripts/check-acceptance-criteria.sh`). A planner agent posts the
-     implementation plan as a comment and categorizes the issue with labels. It
-     never applies `owner approved`.
+     implementation plan as a comment and writes proposed labels to
+     `plan-labels.txt`; the orchestrator applies only the allowlisted tier and
+     area labels. It never applies `owner approved`.
    - **build-path sessions** (fixes, then optionally a new build):
      - **fix sessions** - for open factory PRs (head `factory/issue-*`) that are
        blocked from merge (failing/status checks, changes requested, merge
@@ -232,7 +235,9 @@ created. The system owner steers the project by interacting with issues only.
   unset `FACTORY_LOGIN` trusts no plan marker. Login comparisons treat the REST
   `[bot]` suffix and the GraphQL bare slug as the same identity.
 - **Owner-approved gate is respected.** Only the repository owner applies
-  `owner approved`; build selection requires it.
+  `owner approved`; build selection requires it and verifies from the issue
+  timeline that the latest `labeled` event for it was by the owner, not the
+  factory login or any other account.
 - **Trusted authors only.** Plan/build discovery accepts issues only from
   `FACTORY_TRUSTED_LOGINS` (plus `FACTORY_LOGIN` when set). Fix discovery also
   requires a same-repository PR from a trusted author and re-checks that trust

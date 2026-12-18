@@ -378,6 +378,71 @@ def filter_trusted_issues(issues, trusted):
     ]
 
 
+PLAN_LABEL_ALLOWLIST = (
+    "heavy-build-task",
+    "standard-build-task",
+    "light-build-task",
+    "trivial-task",
+    "backend",
+    "frontend",
+    "dev-ops",
+)
+
+
+def filter_plan_labels(labels, allowlist=PLAN_LABEL_ALLOWLIST):
+    """Split planner-proposed labels into (kept, rejected).
+
+    The planner writes labels to a file instead of editing the issue. The
+    orchestrator applies only the allowlisted ones, so ``owner approved`` and
+    any unknown label can never be applied by an agent.
+    """
+    allowed = set(allowlist)
+    kept, rejected = [], []
+    for label in labels or []:
+        name = str(label).strip()
+        if not name:
+            continue
+        if name in allowed:
+            if name not in kept:
+                kept.append(name)
+        elif name not in rejected:
+            rejected.append(name)
+    return kept, rejected
+
+
+def latest_label_actor(timeline, label):
+    """Return the actor of the most recent ``labeled`` event for ``label``.
+
+    Returns an empty string when no such event exists so callers fail closed.
+    """
+    actor = ""
+    for event in timeline or []:
+        if not isinstance(event, dict) or event.get("event") != "labeled":
+            continue
+        raw_label = event.get("label")
+        name = raw_label.get("name") if isinstance(raw_label, dict) else raw_label
+        if str(name or "") != str(label):
+            continue
+        actor = _login_of(event.get("actor"))
+    return actor
+
+
+def approval_actor_allowed(actor, owner, factory_login=""):
+    """Check that the approval label was applied by the owner, not an agent.
+
+    Until the owner and factory identities are separated both logins are the
+    same account, so the factory check only rejects a distinct factory login.
+    """
+    actor_login = normalize_login(actor)
+    owner_login = normalize_login(owner)
+    factory_normalized = normalize_login(factory_login)
+    if not actor_login or not owner_login or actor_login != owner_login:
+        return False
+    if factory_normalized and factory_normalized != owner_login and actor_login == factory_normalized:
+        return False
+    return True
+
+
 def build_prompt_context(body, comments, trusted):
     """Return a body plus trusted-author comments with attribution headers."""
     parts = [str(body).rstrip()] if body is not None and str(body).strip() else []
@@ -1310,13 +1375,29 @@ def main(argv):
             "classify-gh|classify-git|should-retry|is-usage-filled|"
             "model-for-labels|claim-acquire|claim-release|emit|session-id|stream-error|"
             "classify-failure|error-fingerprint|trace-id|parse-tool-calls|export-trace|"
-            "trusted-logins|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
+            "trusted-logins|filter-plan-labels|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
             file=sys.stderr,
         )
         return 2
     cmd = argv[1]
     if cmd == "trusted-logins":
         print(",".join(sorted(trusted_logins_from_env())))
+        return 0
+    if cmd == "filter-plan-labels":
+        path = argv[2] if len(argv) > 2 else "-"
+        if path == "-":
+            text = sys.stdin.read()
+        else:
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    text = f.read()
+            except OSError as e:
+                print(f"cannot read labels file: {e}", file=sys.stderr)
+                return 1
+        kept, rejected = filter_plan_labels(text.splitlines())
+        print(",".join(kept))
+        if rejected:
+            print(",".join(rejected), file=sys.stderr)
         return 0
     if cmd == "validate-models":
         path = argv[2] if len(argv) > 2 else "-"
