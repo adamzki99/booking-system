@@ -101,6 +101,9 @@ permissions:
   - { action: shell, resource: "python3 dev-ops/scripts/tests/test-*", effect: allow }
   - { action: shell, resource: "bash dev-ops/factory/validate.sh *", effect: allow }
   # Hard denies: keep these last so no allow above can re-enable them.
+  # BEGIN shared hard denies. This block is copied identically into every
+  # factory agent because OpenCode does not merge permissions across files;
+  # check-opencode-permissions.sh fails when the copies drift.
   # Issue and PR comments are untrusted input; the factory passes the trusted
   # ones in the prompt, so viewing them (and the raw API) stays denied.
   - { action: webfetch, resource: "*", effect: deny }
@@ -168,6 +171,7 @@ permissions:
   - { action: shell, resource: "git push *--delete*", effect: deny }
   - { action: shell, resource: "git push * -d *", effect: deny }
   - { action: shell, resource: "git push * :*", effect: deny }
+  # END shared hard denies. Role-specific rules may follow.
 ---
 
 You are the builder agent. You are the single owner of taking one GitHub issue

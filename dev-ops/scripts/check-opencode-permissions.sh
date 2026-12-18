@@ -12,6 +12,13 @@
 # only: the checker does not emulate OpenCode's shell scanner, which splits
 # compound commands into several checks.
 #
+# Shared hard-deny rules are copied into every factory agent because OpenCode
+# does not merge permissions across files. They sit between the
+# "BEGIN shared hard denies" and "END shared hard denies" markers and must be
+# identical in every agent file; this script fails and names the file when
+# they drift. Role-specific rules go after the END marker and are covered by
+# the cases table instead.
+#
 # Rule order follows https://opencode.ai/docs/permissions: OpenCode defaults,
 # then the built-in agent's own policy, then opencode.jsonc "permissions",
 # then the agent file's "permissions". The last matching rule wins.
@@ -65,30 +72,54 @@ for rule in global_rules:
 
 RULE_RE = re.compile(r'^\s*-\s*\{\s*action:\s*"?([^",}]+?)"?\s*,\s*resource:\s*"([^"]*)"\s*,\s*effect:\s*(allow|ask|deny)\s*\}\s*$')
 
-def agent_rules(name):
+SHARED_BEGIN = "BEGIN shared hard denies"
+SHARED_END = "END shared hard denies"
+
+parsed_agents = {}
+
+def parse_agent(name):
+    """Parse one agent file once: all rules, the marked shared block, markers."""
+    if name in parsed_agents:
+        return parsed_agents[name]
     path = root / ".opencode" / "agents" / f"{name}.md"
-    if not path.exists():
-        return None
+    result = {"path": path, "exists": path.exists(), "rules": [], "shared": [], "begin": 0, "end": 0}
+    parsed_agents[name] = result
+    if not result["exists"]:
+        return result
     lines = path.read_text(encoding="utf-8").splitlines()
     if not lines or lines[0].strip() != "---":
-        errors.append(f"{path}: no frontmatter"); return []
-    rules, in_perm = [], False
+        errors.append(f"{path}: no frontmatter"); return result
+    in_perm = in_shared = False
     for no, line in enumerate(lines[1:], start=2):
         if line.strip() == "---":
             break
         if re.match(r"^permissions:\s*$", line):
             in_perm = True; continue
-        if in_perm:
-            if not line.strip() or line.strip().startswith("#"):
-                continue
-            if not line.startswith(" "):
-                in_perm = False; continue
-            m = RULE_RE.match(line)
-            if not m:
-                errors.append(f"{path}:{no}: rule not in the '- {{ action: x, resource: \"y\", effect: z }}' form this checker reads")
-                continue
-            rules.append({"action": m.group(1), "resource": m.group(2), "effect": m.group(3)})
-    return rules
+        if not in_perm or not line.strip():
+            continue
+        if line.strip().startswith("#"):
+            if SHARED_BEGIN in line:
+                in_shared = True; result["begin"] += 1
+            elif SHARED_END in line:
+                in_shared = False; result["end"] += 1
+            continue
+        if not line.startswith(" "):
+            in_perm = False; continue
+        m = RULE_RE.match(line)
+        if not m:
+            errors.append(f"{path}:{no}: rule not in the '- {{ action: x, resource: \"y\", effect: z }}' form this checker reads")
+            continue
+        rule = {"action": m.group(1), "resource": m.group(2), "effect": m.group(3)}
+        result["rules"].append(rule)
+        if in_shared:
+            result["shared"].append((rule["action"], rule["resource"], rule["effect"]))
+    if in_shared:
+        errors.append(f"{path}: shared hard-deny block is not closed with '{SHARED_END}'")
+    return result
+
+def agent_rules(name):
+    parsed = parse_agent(name)
+    return parsed["rules"] if parsed["exists"] else None
 
 # OpenCode's base policy and the shipped agents' additions (docs: Defaults).
 BASE = [("*", "*", "allow"), ("read", "*.env", "ask"), ("read", "*.env.*", "ask"), ("read", "*.env.example", "allow")]
@@ -136,6 +167,38 @@ for path in sorted((root / ".opencode" / "agents").glob("*.md")):
     rules = agent_rules(path.stem) or []
     if not rules or (rules[0]["action"], rules[0]["resource"], rules[0]["effect"]) != ("*", "*", "deny"):
         errors.append(f"{path}: first permission rule must be {{ action: \"*\", resource: \"*\", effect: deny }}")
+
+# OpenCode does not merge permissions across files, so the shared hard-deny
+# rules are copied into every factory agent. Compare the marked copies so an
+# edit to one file cannot silently drift from the others. Role-specific rules
+# belong after the END marker and are covered by the cases table instead.
+factory_agents = sorted(p.stem for p in (root / ".opencode" / "agents").glob("*.md"))
+shared_blocks = {}
+for name in factory_agents:
+    parsed = parse_agent(name)
+    if parsed["begin"] != 1 or parsed["end"] != 1:
+        errors.append(f'{parsed["path"]}: expected one "{SHARED_BEGIN}" and one "{SHARED_END}" marker, found {parsed["begin"]} and {parsed["end"]}')
+    if not parsed["shared"]:
+        errors.append(f'{parsed["path"]}: the shared hard-deny block is empty')
+    shared_blocks[name] = tuple(parsed["shared"])
+
+if shared_blocks:
+    from collections import Counter
+    counts = Counter(shared_blocks.values())
+    reference = counts.most_common(1)[0][0]
+    ref_name = next(n for n in factory_agents if shared_blocks[n] == reference)
+    for name in factory_agents:
+        block = shared_blocks[name]
+        if block == reference:
+            continue
+        ref_count, block_count = Counter(reference), Counter(block)
+        missing = list((ref_count - block_count).elements())
+        extra = list((block_count - ref_count).elements())
+        detail = []
+        if missing: detail.append(f"missing {missing}")
+        if extra: detail.append(f"extra {extra}")
+        if not detail: detail.append("same rules in a different order")
+        errors.append(f'{root / ".opencode" / "agents" / (name + ".md")}: shared hard-deny block differs from {ref_name}.md: ' + "; ".join(detail))
 
 passed = failed = 0
 for no, raw in enumerate(cases_path.read_text(encoding="utf-8").splitlines(), start=1):
