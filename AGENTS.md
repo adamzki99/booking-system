@@ -21,7 +21,7 @@ Each top-level directory is a "group" within the organization:
 Other notable files and directories:
 
 - `.github/workflows/` holds the GitHub Actions workflows.
-- `.semgrep.yml` and `.semgrepignore` configure Semgrep. Keep changes passing these checks.
+- `.semgrepignore` and the `.github/workflows/semgrep.yml` workflow configure Semgrep. Keep changes passing these checks.
 - `.opencode/` and `opencode.jsonc` hold agent tooling configuration.
 
 For details, read `product/README.md` and the deployment READMEs under `projects/` (start with `projects/README.md`).
@@ -75,7 +75,7 @@ Keep PRs focused: one logical change per PR, with a clear title and description.
 
 ### Issues and labels
 
-**Do not add labels when creating an issue.** Labels are applied automatically by the factory program `factory/tick.sh` after the issue exists. Do not set labels through the UI, the `gh` CLI (`--label`), the API, or any script at creation time, and do not work around `tick.sh` by labeling manually.
+**Do not add labels when creating an issue.** Labels are applied automatically by the factory program `dev-ops/factory/tick.sh` after the issue exists. Do not set labels through the UI, the `gh` CLI (`--label`), the API, or any script at creation time, and do not work around `tick.sh` by labeling manually.
 
 ## Writing rules
 
