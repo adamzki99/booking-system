@@ -1,6 +1,6 @@
 {
-  "approved_at": "2026-12-04T15:42:00Z",
-  "approved_commit": "93ef7adddba92f8b9b9a52a9a0d6931a6f6bf565",
+  "approved_at": "2026-12-18T17:51:41Z",
+  "approved_commit": "eb28e57880979a4f88948fdee5773f646b043d46",
   "entries": [
     {
       "mode": "100644",
@@ -599,7 +599,7 @@
     },
     {
       "mode": "100644",
-      "oid": "35239cfb07250059ecef5949cda14a46beb0737d",
+      "oid": "7490b43fe4841c318dfa50dc91fd9cb4370977cd",
       "path": "AGENTS.md"
     },
     {
