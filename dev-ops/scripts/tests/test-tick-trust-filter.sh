@@ -115,6 +115,10 @@ if [[ "${1:-}" == "--version" ]]; then
   printf 'test\n'
   exit 0
 fi
+if [[ "${OPENCODE_FAIL_ALL:-0}" == "1" ]]; then
+  printf '%s\n' '{"type":"error","sessionID":"ses_fail","error":{"type":"provider.error","message":"session failed before posting"}}'
+  exit 1
+fi
 count=0
 if [[ -f "$OPENCODE_COUNT" ]]; then count="$(cat "$OPENCODE_COUNT")"; fi
 count=$((count + 1))
@@ -191,6 +195,7 @@ run_tick() {
     GH_FIXTURE="$fixture" GH_LOG="$tmp/$name-gh.log" \
     OPENCODE_LOG="$tmp/$name-opencode.log" OPENCODE_COUNT="$tmp/$name-opencode.count" \
     OPENCODE_ERROR_FIRST="${OPENCODE_ERROR_FIRST:-0}" \
+    OPENCODE_FAIL_ALL="${OPENCODE_FAIL_ALL:-0}" \
     PROMPT_LOG="$tmp/$name-prompt.txt" PROMPT_MODE_LOG="$tmp/$name-prompt-mode.txt" \
     bash "$checkout/dev-ops/factory/tick.sh" >"$output" 2>&1
   RC=$?
@@ -312,6 +317,54 @@ ends = [event for event in events if event.get("event") == "tick_end"]
 assert len(ends) == 1 and ends[0]["exit_code"] == 1, ends
 PY
 then pass; else fail "infra-after-fix: successful fix hid the discovery failure"; fi
+
+# A session that dies before the agent posts anything still leaves the
+# orchestrator's factory:attempt marker, so the attempt counts against the budget.
+cat > "$tmp/attempt-marker.json" <<'JSON'
+{
+  "issues": [
+    {"number": 7, "labels": [{"name": "dev-ops"}], "author": {"login": "owner"}, "body": "issue body", "comments": []}
+  ],
+  "build_issues": [],
+  "prs": [
+    {"number": 70, "headRefName": "factory/issue-7", "headRefOid": "sha-70", "mergeable": "CONFLICTING", "reviewDecision": "", "statusCheckRollup": [], "isDraft": false, "createdAt": "2026-01-01", "isCrossRepository": false, "author": {"login": "owner"}, "headRepositoryOwner": {"login": "owner"}, "body": "pr body", "comments": [], "labels": []}
+  ],
+  "pr_recheck": {"isCrossRepository": false, "headRefOid": "sha-70", "author": {"login": "owner"}, "headRepositoryOwner": {"login": "owner"}}
+}
+JSON
+setup_checkout attempt-marker
+OPENCODE_FAIL_ALL=1 run_tick attempt-marker "$tmp/attempt-marker.json"
+if [[ "$RC" -eq 1 ]]; then pass; else fail "attempt-marker: tick exited $RC, expected 1"; cat "$tmp/attempt-marker-output.log" >&2; fi
+if grep -q "^run " "$tmp/attempt-marker-opencode.log"; then pass; else fail "attempt-marker: fix session did not start"; cat "$tmp/attempt-marker-output.log" >&2; cat "$tmp/attempt-marker-gh.log" >&2; fi
+if [[ "$(grep -cF 'pr comment 70 --body <!-- factory:attempt:sha-70:conflicts -->' "$tmp/attempt-marker-gh.log")" -eq 1 ]]; then pass; else fail "attempt-marker: expected exactly one factory:attempt marker"; cat "$tmp/attempt-marker-gh.log" >&2; fi
+
+# A PR whose trusted attempt markers reach the budget is labeled and commented
+# once, without starting another session.
+cat > "$tmp/blocked-escalation.json" <<'JSON'
+{
+  "issues": [
+    {"number": 8, "labels": [{"name": "dev-ops"}], "author": {"login": "owner"}, "body": "issue body", "comments": []}
+  ],
+  "build_issues": [],
+  "prs": [
+    {"number": 80, "headRefName": "factory/issue-8", "headRefOid": "sha-80", "mergeable": "CONFLICTING", "reviewDecision": "", "statusCheckRollup": [], "isDraft": false, "createdAt": "2026-01-01", "isCrossRepository": false, "author": {"login": "owner"}, "headRepositoryOwner": {"login": "owner"}, "body": "pr body", "labels": [], "comments": [
+      {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha-80:conflicts:0 -->"},
+      {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha-80:conflicts:1 -->"},
+      {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha-80:conflicts:2 -->"}
+    ]}
+  ],
+  "pr_recheck": {"isCrossRepository": false, "headRefOid": "sha-80", "author": {"login": "owner"}, "headRepositoryOwner": {"login": "owner"}}
+}
+JSON
+setup_checkout blocked-escalation
+run_tick blocked-escalation "$tmp/blocked-escalation.json"
+if [[ "$RC" -eq 0 ]]; then pass; else fail "blocked-escalation: tick exited $RC"; cat "$tmp/blocked-escalation-output.log" >&2; fi
+if grep -qF 'label create factory-blocked' "$tmp/blocked-escalation-gh.log"; then pass; else fail "blocked-escalation: factory-blocked label was not ensured"; cat "$tmp/blocked-escalation-gh.log" >&2; fi
+if grep -qF 'pr edit 80 --add-label factory-blocked' "$tmp/blocked-escalation-gh.log"; then pass; else fail "blocked-escalation: label was not applied to PR #80"; fi
+if grep -qF 'pr comment 80 --body <!-- factory:blocked:sha-80 -->' "$tmp/blocked-escalation-gh.log"; then pass; else fail "blocked-escalation: summary comment missing"; fi
+if has_event "$tmp/blocked-escalation-events.jsonl" "pr_blocked"; then pass; else fail "blocked-escalation: pr_blocked event missing"; fi
+if grep -q "^run " "$tmp/blocked-escalation-opencode.log"; then fail "blocked-escalation: a fix session started"; else pass; fi
+if grep -qF 'pr comment 80 --body <!-- factory:attempt' "$tmp/blocked-escalation-gh.log"; then fail "blocked-escalation: an attempt marker was posted"; else pass; fi
 
 if grep -n -- "--comments" "$ROOT/dev-ops/factory/tick.sh" "$ROOT"/.opencode/agents/*.md; then
   fail "agent instructions still tell agents to fetch comments"

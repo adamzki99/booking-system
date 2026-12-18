@@ -11,6 +11,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "lib"))
 
+import factory
+
 
 def gh_json(*args):
     r = subprocess.run(["gh", *args], capture_output=True, text=True)
@@ -52,7 +54,12 @@ def compute_queue(repo: str | None = None) -> dict:
 
     # in_pr: open factory PRs
     try:
-        open_prs = gh_json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,statusCheckRollup,reviewDecision,mergeable,isDraft,headRefOid")
+        open_prs = gh_json(
+            "pr", "list", "--state", "open", "--limit", "200",
+            "--json", "number,headRefName,headRefOid,mergeable,reviewDecision,"
+            "statusCheckRollup,isDraft,createdAt,isCrossRepository,"
+            "author,headRepositoryOwner,comments,labels",
+        )
     except Exception:
         open_prs = []
     in_pr = 0
@@ -66,27 +73,15 @@ def compute_queue(repo: str | None = None) -> dict:
             if not re.match(r"^factory/issue-\d+$", head):
                 continue
             in_pr += 1
-            # blocked_pr: discovery would consider for fixing
-            if pr.get("isDraft"):
-                continue
-            reasons = []
-            rollup = pr.get("statusCheckRollup") or []
-            if isinstance(rollup, list):
-                for item in rollup:
-                    if not isinstance(item, dict):
-                        continue
-                    st = (item.get("state") or item.get("conclusion") or item.get("status") or "").upper()
-                    if item.get("__typename") == "CheckRun" and (item.get("status") or "").upper() not in ("COMPLETED", ""):
-                        st = "PENDING"
-                    if st in {"FAILURE","FAILED","ERROR","TIMED_OUT","CANCELLED","ACTION_REQUIRED","STARTUP_FAILURE","STALE"}:
-                        reasons.append("f")
-                        break
-            if (pr.get("reviewDecision") or "").upper() == "CHANGES_REQUESTED":
-                reasons.append("r")
-            if (pr.get("mergeable") or "").upper() == "CONFLICTING":
-                reasons.append("c")
-            if reasons:
-                blocked_pr += 1
+        try:
+            repo_info = gh_json("repo", "view", "--json", "owner")
+            repo_owner = (repo_info.get("owner") or {}).get("login")
+        except Exception:
+            repo_owner = None
+        if repo_owner:
+            trusted = factory.trusted_logins_from_env()
+            # blocked_pr: open factory PRs that discovery would consider fixing.
+            blocked_pr = len(factory.fix_candidates_from_prs(open_prs, trusted, repo_owner))
 
     out = {
         "infant": infant,
