@@ -134,7 +134,7 @@ planner	shell	rg booking product	allow
 planner	shell	gh label list	allow
 planner	shell	gh issue comment 5 --body-file /tmp/opencode/plan.md	allow
 planner	shell	gh issue comment 5 --edit-last --body-file /tmp/opencode/plan.md	allow
-planner	shell	gh issue edit 5 --add-label bug --add-label size/S	allow
+planner	shell	gh issue edit 5 --add-label bug --add-label size/S	deny
 planner	shell	gh issue edit 5 --add-label "owner approved"	deny
 planner	shell	gh issue edit 5 --title "new title"	deny
 planner	shell	gh issue edit 5 --body x	deny
@@ -147,6 +147,7 @@ planner	shell	gh pr create --title x	deny
 planner	shell	bash dev-ops/scripts/tests/test-tick-guardrail.sh	deny
 planner	edit	/tmp/opencode/issue-body.md	allow
 planner	edit	product/backend/main.go	deny
+planner	edit	plan-labels.txt	allow
 
 # ---- reviewer (factory subagent) ----
 reviewer	shell	gh pr diff 7	allow
