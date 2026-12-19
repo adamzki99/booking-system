@@ -27,6 +27,8 @@
 #                      from the repository root as ../<repo>-factory-worktree)
 #   FACTORY_LOG_DIR    directory containing factory-*.log files (default: /tmp/opencode)
 #   FACTORY_CLAIM_DIR  directory containing claim leases (default: /tmp/factory-claims)
+#   FACTORY_WORKTREES  directory of per-issue worktrees (default: /tmp/opencode/factory-worktrees);
+#                      a per-issue worktree is removed only after its PR is merged
 #
 set -euo pipefail
 
@@ -71,6 +73,7 @@ LOG_DIR="${FACTORY_LOG_DIR:-/tmp/opencode}"
 CLAIM_DIR="${FACTORY_CLAIM_DIR:-/tmp/factory-claims}"
 REPO_BASENAME="$(basename "$REPO_ROOT")"
 FACTORY_WORKTREE="${FACTORY_WORKTREE:-$(dirname "$REPO_ROOT")/${REPO_BASENAME}-factory-worktree}"
+FACTORY_WORKTREES="${FACTORY_WORKTREES:-/tmp/opencode/factory-worktrees}"
 
 run() {
   if [[ "$DRY_RUN" == 1 ]]; then
@@ -115,9 +118,13 @@ while IFS= read -r line; do
 
       # only factory-managed locations (path-derived, no user/machine names)
       managed=0
+      per_issue=0
       case "$wt" in
         "$FACTORY_WORKTREE"|"$LOG_DIR"/factory-*|"$LOG_DIR"/issue-*-worktree|"$LOG_DIR"/worktrees/*)
           managed=1 ;;
+        "$FACTORY_WORKTREES"/*)
+          managed=1
+          per_issue=1 ;;
       esac
       [[ "$managed" -eq 1 ]] || continue
 
@@ -129,6 +136,19 @@ while IFS= read -r line; do
       if ! is_clean_worktree "$wt"; then
         log "skip dirty/in-progress worktree: $wt"
         continue
+      fi
+
+      # A per-issue worktree is kept until its PR is merged.
+      if [[ "$per_issue" -eq 1 ]]; then
+        issue="${wt##*/}"
+        issue="${issue#issue-}"
+        if [[ "$issue" =~ ^[0-9]+$ ]] && command -v gh >/dev/null 2>&1; then
+          pr_state="$(gh pr list --head "factory/issue-$issue" --state all --json state --jq '.[0].state // empty' 2>/dev/null || true)"
+          if [[ "$pr_state" != "MERGED" ]]; then
+            log "skip per-issue worktree without a merged PR: $wt (state: ${pr_state:-none})"
+            continue
+          fi
+        fi
       fi
 
       log "removing worktree: $wt"

@@ -1933,14 +1933,44 @@ if ! gh_run_capture "git_fetch_worktree" git -C "$FACTORY_WORKTREE" fetch --quie
   case "${GH_CATEGORY:-}" in auth|permission|rate_limit|transient) INFRA_FAILURE=1 ;; esac
 fi
 # Never discard in-progress agent work: only reset/clean when the worktree
-# is already clean. Interrupted per-issue worktrees are preserved.
+# is already clean. A worktree that stays dirty across ticks is rescued to a
+# branch after the third tick, then reset. node_modules (a build cache) is
+# excluded from the clean so every tick does not force a reinstall.
 if [[ -z "$(git -C "$FACTORY_WORKTREE" status --porcelain 2>/dev/null)" ]]; then
   git -C "$FACTORY_WORKTREE" checkout -f --detach origin/main >/dev/null 2>&1 || true
   git -C "$FACTORY_WORKTREE" reset --hard origin/main >/dev/null 2>&1 || true
-  git -C "$FACTORY_WORKTREE" clean -fdx >/dev/null 2>&1 || true
+  git -C "$FACTORY_WORKTREE" clean -fdx -e node_modules >/dev/null 2>&1 || true
+  rm -f "$(git -C "$FACTORY_WORKTREE" rev-parse --absolute-git-dir 2>/dev/null)/factory-dirty-ticks" 2>/dev/null || true
 else
-  log "preserving in-progress changes in $FACTORY_WORKTREE; skipping reset/clean"
-  emit_event dirty_worktree_skipped_reset worktree="$FACTORY_WORKTREE" reason="worktree dirty"
+  worktree_git_dir="$(git -C "$FACTORY_WORKTREE" rev-parse --absolute-git-dir 2>/dev/null || true)"
+  dirty_file="${worktree_git_dir:+$worktree_git_dir/factory-dirty-ticks}"
+  dirty_ticks=0
+  if [[ -n "$dirty_file" && -f "$dirty_file" ]]; then
+    dirty_ticks="$(cat "$dirty_file" 2>/dev/null || echo 0)"
+  fi
+  dirty_ticks=$((dirty_ticks + 1))
+  if [[ -n "$dirty_file" && "$dirty_ticks" -gt 2 ]]; then
+    rescue_ref="factory/rescue-$(date +%Y%m%d-%H%M%S)"
+    # Stage first so untracked files are part of the rescue snapshot.
+    git -C "$FACTORY_WORKTREE" add -A >/dev/null 2>&1 || true
+    rescue_commit="$(git -C "$FACTORY_WORKTREE" stash create "factory rescue $rescue_ref" 2>/dev/null || true)"
+    if [[ -n "$rescue_commit" ]] && git -C "$FACTORY_WORKTREE" branch "$rescue_ref" "$rescue_commit" 2>/dev/null; then
+      log "worktree dirty for $dirty_ticks ticks; saved to $rescue_ref and resetting"
+      emit_event dirty_worktree_rescued worktree="$FACTORY_WORKTREE" rescue_ref="$rescue_ref" dirty_ticks="$dirty_ticks"
+      git -C "$FACTORY_WORKTREE" checkout -f --detach origin/main >/dev/null 2>&1 || true
+      git -C "$FACTORY_WORKTREE" reset --hard origin/main >/dev/null 2>&1 || true
+      git -C "$FACTORY_WORKTREE" clean -fdx -e node_modules >/dev/null 2>&1 || true
+      rm -f "$dirty_file"
+    else
+      log "worktree dirty for $dirty_ticks ticks but rescue failed; preserving"
+      emit_event dirty_worktree_rescue_failed worktree="$FACTORY_WORKTREE" dirty_ticks="$dirty_ticks"
+      printf '%s\n' "$dirty_ticks" > "$dirty_file" 2>/dev/null || true
+    fi
+  else
+    [[ -n "$dirty_file" ]] && printf '%s\n' "$dirty_ticks" > "$dirty_file"
+    log "preserving in-progress changes in $FACTORY_WORKTREE (dirty tick $dirty_ticks); skipping reset/clean"
+    emit_event dirty_worktree_skipped_reset worktree="$FACTORY_WORKTREE" reason="worktree dirty" dirty_ticks="$dirty_ticks"
+  fi
 fi
 cd "$FACTORY_WORKTREE"
 
