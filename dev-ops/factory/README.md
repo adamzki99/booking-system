@@ -334,6 +334,27 @@ for every file under the guarded paths. Because it is content-based, normal
 non-guardrail commits on `main` do not invalidate it. Any change to a guarded
 file (add, remove, modify) invalidates it until a new manifest is approved.
 
+**Single factory version (`factory-config` tag).** The orchestrator and the
+agent configuration come from one owner-moved ref, the `factory-config` tag.
+Before discovery, `tick.sh` fetches the tag and compares `.opencode/agents/`,
+`opencode.jsonc` and `AGENTS.md` between the tag and `origin/main`. If they
+differ it emits `guardrail_drift` with `reason=factory_config_drift` and exits
+without starting a session. Every event carries `factory_sha`, the commit of
+the tag (or `origin/main` when the tag is missing, with a
+`factory_config_missing` event).
+
+To update the factory version, review the merged changes, then move the tag by
+hand and push it:
+
+```sh
+git fetch origin
+git tag -f factory-config origin/main
+git push -f origin refs/tags/factory-config
+```
+
+Do this only after the guardrail manifest for the same commit is approved, or
+the guardrail gate will still refuse to run.
+
 **Approval flow.** `.github/workflows/guardrail-attest.yml` triggers on pushes
 to `main` that touch guarded paths (and can be run manually via
 `workflow_dispatch`). The `attest` job targets the GitHub environment

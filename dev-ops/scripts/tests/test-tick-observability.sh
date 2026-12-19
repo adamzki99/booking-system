@@ -89,6 +89,9 @@ printf 'PASS: lock skip leaves active tick metrics unchanged\n'
 # Run the current tick from an isolated clone so the emitter failure is tested
 # through tick.sh without touching the real repository or starting sessions.
 "$git_bin" clone -q --no-checkout "$REPO_ROOT" "$tmp/tick-repo"
+# The factory-config tag is published by the owner; drop any unpublished
+# local tag inherited from the checkout so this fixture matches a fresh clone.
+"$git_bin" -C "$tmp/tick-repo" tag -d factory-config >/dev/null 2>&1 || true
 "$git_bin" -C "$tmp/tick-repo" checkout -q "$("$git_bin" -C "$REPO_ROOT" rev-parse HEAD)"
 cp "$TICK" "$tmp/tick-repo/dev-ops/factory/tick.sh"
 cp "$REPO_ROOT/dev-ops/factory/lib/factory.py" "$tmp/tick-repo/dev-ops/factory/lib/factory.py"

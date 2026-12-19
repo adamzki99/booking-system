@@ -132,6 +132,7 @@ them to the backend as `service.version` and `deployment.environment`.
 Kept with their current names, now typed: `tick_start`, `tick_end`,
 `tick_result`, `tick_interrupted`, `lock_skipped`, `gh_op_retry`,
 `gh_op_failed`, `claim_conflict`, `guardrail_ok`, `guardrail_drift`,
+`factory_config_ok`, `factory_config_missing`,
 `usage_filled`, `backup_retry`, `free_retry`, `marker_skip`,
 `empty_pr_closed`, `pr_blocked`, `nothing_to_do`, `discovery_failed`,
 `fix_discovery_error`,
@@ -145,8 +146,11 @@ Guardrail attestation events carry `approved_ref` and `manifest_path`.
 `guardrail_ok` is emitted when `origin/main` matches the approved manifest.
 `guardrail_drift` carries `reason` (`approved_ref_fetch_failed`,
 `manifest_missing`, `manifest_unreadable`, `manifest_invalid`,
-`current_unreadable`, or `manifest_mismatch`) and may include `detail` with a
-short changed-path summary.
+`current_unreadable`, `manifest_mismatch`, or `factory_config_drift`) and may
+include `detail` with a short changed-path summary. `factory_config_ok` and
+`factory_config_missing` report whether the owner-moved `factory-config` tag was
+available. Every event carries `factory_sha`, the commit of that tag (or
+`origin/main` when it is missing).
 
 `factory.queue` is emitted once per tick (also in dry-run) with integer counts:
 `infant` (open, no labels), `planned` (has plan marker, not approved),
