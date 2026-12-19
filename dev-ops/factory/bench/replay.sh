@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Replay the benchmark manifest in a scratch clone and append scored rows.
 #
-# Usage: replay.sh [--issue N]... [--results FILE] [--agent-cmd CMD]
+# Usage: replay.sh [--issue N]... [--manifest FILE] [--results FILE] [--agent-cmd CMD]
 #                  [--check-cmd CMD] [--arch-cmd CMD] [--stub-gh]
 #
 # The agent command runs inside the scratch clone; it must not push. With
@@ -23,6 +23,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --issue) ONLY+=("$2"); shift 2 ;;
     --results) RESULTS="$2"; shift 2 ;;
+    --manifest) MANIFEST="$2"; shift 2 ;;
     --agent-cmd) AGENT_CMD="$2"; shift 2 ;;
     --check-cmd) CHECK_CMD="$2"; shift 2 ;;
     --arch-cmd) ARCH_CMD="$2"; shift 2 ;;

@@ -22,7 +22,21 @@ assert all(i.get("base_sha") and i.get("solution_sha") and i.get("hidden_tests")
 PY
 
 mkdir -p "$tmp/scratch"
-bash "$BENCH/replay.sh" --issue 184 --stub-gh --agent-cmd true --check-cmd true \
+head_sha="$(git -C "$ROOT" rev-parse HEAD)"
+{
+  echo "version: 1"
+  echo "benchmarks:"
+  echo "  - issue: 999"
+  echo "    title: 'replay smoke'"
+  echo "    tier: light-build-task"
+  echo "    area: dev-ops"
+  echo "    base_sha: $head_sha"
+  echo "    solution_sha: $head_sha"
+  echo "    hidden_tests:"
+  echo "      - dev-ops/scripts/tests/test-check-script.sh"
+} > "$tmp/manifest.yaml"
+bash "$BENCH/replay.sh" --issue 999 --manifest "$tmp/manifest.yaml" --stub-gh \
+  --agent-cmd true --check-cmd true \
   --results "$tmp/results.tsv" --scratch "$tmp/scratch" > "$tmp/replay.out" 2>&1 \
   && pass "replay runs" || { fail "replay failed"; cat "$tmp/replay.out" >&2; }
 
