@@ -818,7 +818,7 @@ new builds while this issue is open; close it once main is green."
 }
 
 check_main_health() {
-  local conclusion status head_sha qa e2e reasons=() details=""
+  local conclusion status head_sha qa e2e health_reasons=() details=""
   MAIN_BROKEN=0
   if gh_run_capture "main_health" gh run list --branch main --event push --limit 1 \
       --json conclusion,status,headSha,displayTitle; then
@@ -829,7 +829,7 @@ run = runs[0] if runs else {}
 print(run.get("conclusion") or "-", run.get("status") or "-", run.get("headSha") or "-")
 ')
     if [[ "$status" == "completed" && "$conclusion" =~ ^(failure|cancelled|timed_out|action_required|startup_failure)$ ]]; then
-      reasons+=("main-ci-$conclusion")
+      health_reasons+=("main-ci-$conclusion")
       details+="Latest main push run $head_sha concluded $conclusion."$'\n'
     fi
   else
@@ -842,16 +842,16 @@ data = json.load(open(sys.argv[1], encoding="utf-8"))
 print(data.get("qa_deploy") or "ok", data.get("e2e") or "ok")
 ' "$MAIN_HEALTH_SIGNAL_FILE" 2>/dev/null || printf 'ok ok\n')
     if [[ "$qa" =~ ^(failure|failed)$ ]]; then
-      reasons+=("qa-deploy-failed"); details+="QA deploy reported failure."$'\n'
+      health_reasons+=("qa-deploy-failed"); details+="QA deploy reported failure."$'\n'
     fi
     if [[ "$e2e" =~ ^(failure|failed)$ ]]; then
-      reasons+=("e2e-failed"); details+="QA e2e reported failure."$'\n'
+      health_reasons+=("e2e-failed"); details+="QA e2e reported failure."$'\n'
     fi
   fi
-  if [[ ${#reasons[@]} -gt 0 ]]; then
+  if [[ ${#health_reasons[@]} -gt 0 ]]; then
     MAIN_BROKEN=1
     local reason_list
-    reason_list="$(printf '%s,' "${reasons[@]}")"
+    reason_list="$(printf '%s,' "${health_reasons[@]}")"
     reason_list="${reason_list%,}"
     emit_event main_broken reason="$reason_list"
     ensure_main_broken_issue "$reason_list" "$details" || true
@@ -1081,8 +1081,8 @@ model_for_labels() {
 }
 
 model_for_fix() { # $1 reasons, rest issue labels
-  local reasons="$1"; shift
-  python3 "$SCRIPT_DIR/lib/factory.py" model-for-fix "$MODELS_CONFIG" "$reasons" "$@"
+  local fix_reasons="$1"; shift
+  python3 "$SCRIPT_DIR/lib/factory.py" model-for-fix "$MODELS_CONFIG" "$fix_reasons" "$@"
 }
 
 issue_paths() { # $1 issue
