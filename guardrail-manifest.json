@@ -1,6 +1,6 @@
 {
-  "approved_at": "2026-12-19T13:49:26Z",
-  "approved_commit": "2e6b3b373233f9898d464d4b8107cbfb31da7df1",
+  "approved_at": "2026-12-19T13:59:03Z",
+  "approved_commit": "39f345d37e6002fd5f4e3b76b8718ab986de9f6e",
   "entries": [
     {
       "mode": "100644",
@@ -141,6 +141,16 @@
       "mode": "100644",
       "oid": "7f1522d2f11506ee205275ab7c282aa52366ecf6",
       "path": ".opencode/skills/domain-modeling/agents/openai.yaml"
+    },
+    {
+      "mode": "100644",
+      "oid": "2919734ae2af42e96ce2d5e88d355ec1b942f37b",
+      "path": ".opencode/skills/e2e/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "a5f9384ae25656e6b665c0927b5f4d90c3eb7251",
+      "path": ".opencode/skills/e2e/SKILL.md"
     },
     {
       "mode": "100644",
@@ -379,6 +389,16 @@
     },
     {
       "mode": "100644",
+      "oid": "f3e7bafc7a04d9428946a048e394aae508231648",
+      "path": ".opencode/skills/ui-conventions/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "7e9ce9dd273a11560b37b0368bf46330c1b5b75c",
+      "path": ".opencode/skills/ui-conventions/SKILL.md"
+    },
+    {
+      "mode": "100644",
       "oid": "ca0aaf17e30dda8867370893ff9d2cd0e176add6",
       "path": ".opencode/skills/ui-mockup-alignment/.source"
     },
@@ -404,7 +424,7 @@
     },
     {
       "mode": "100644",
-      "oid": "7490b43fe4841c318dfa50dc91fd9cb4370977cd",
+      "oid": "7510ba93ce5c191e1b041b96735b471b230df225",
       "path": "AGENTS.md"
     },
     {
