@@ -21,6 +21,7 @@ run bash -n dev-ops/factory/nightly-cleanup.sh
 run bash dev-ops/scripts/tests/test-tick-planning.sh
 run bash dev-ops/scripts/tests/test-tick-trust-filter.sh
 run bash dev-ops/scripts/tests/test-tick-app-token.sh
+run bash dev-ops/scripts/tests/test-tick-merge.sh
 run bash dev-ops/scripts/tests/test-tick-sandbox.sh
 run bash dev-ops/scripts/tests/test-setup-factory-bot.sh
 run bash dev-ops/scripts/tests/test-deploy-environment.sh

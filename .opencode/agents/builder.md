@@ -247,8 +247,8 @@ relevant tests. Avoid unrelated changes and scope creep.
    allowlist, because it would let any git subcommand past the push rules.
 
 Post-merge/interruption:
-- On successful merge: remove the worktree and feature branch only after GitHub
-  confirms the merge, and only if no uncommitted changes remain.
+- After the orchestrator confirms a merge: remove the worktree and feature
+  branch only if no uncommitted changes remain.
 - On failed implementation: retain the worktree and report its path.
 - On interruption: retain the worktree; on resumption, inspect actual
   Git/GitHub state before continuing.
@@ -337,9 +337,10 @@ If all conditions are satisfied:
    `gh pr ready <pr>`.
 2. Verify readiness and merge eligibility again
    (`gh pr view <pr> --json state,isDraft,mergeable,mergeStateStatus`).
-3. Do not merge. `gh pr merge` is denied for factory agents: a human merges,
-   or GitHub auto-merge does if the repository enables it. Do not try to work
-   around the denial.
+3. Do not merge. Merging is the orchestrator's decision after this session:
+   it arms squash auto-merge for primary-model work, or labels the PR
+   `needs-owner-review` for fallback-model work. Do not try to work around
+   that.
 4. Record the final PR state (`gh pr view <pr> --json state,mergedAt`) in the
    state file.
 

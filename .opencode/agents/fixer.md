@@ -230,8 +230,9 @@ succeeded.
    changes.
 9. When all required checks pass, no requested changes remain unresolved,
    the PR is mergeable and protection rules are satisfied, transition draft to
-   ready if required (`gh pr ready`). Do not merge: `gh pr merge` is denied
-   for factory agents. Record the PR state
+   ready if required (`gh pr ready`). Do not merge: the orchestrator decides
+   after this session (squash auto-merge for primary-model work,
+   `needs-owner-review` for fallback-model work). Record the PR state
    (`gh pr view <n> --json state,mergedAt`) in the state file.
 10. If blocked by reviews, branch protection, permissions, conflicts, or
     policy: do not bypass. Identify the blocking condition and leave the PR for
