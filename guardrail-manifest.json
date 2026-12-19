@@ -1,6 +1,6 @@
 {
-  "approved_at": "2026-12-19T13:01:50Z",
-  "approved_commit": "edaad87c38d948b9014a099dffc516850f0e4373",
+  "approved_at": "2026-12-19T13:14:00Z",
+  "approved_commit": "35110b97b86860e44c62c8029546964593d62669",
   "entries": [
     {
       "mode": "100644",
@@ -9,12 +9,12 @@
     },
     {
       "mode": "100644",
-      "oid": "2853a82565d2a63df8a1ee0ad247c14d484eb310",
+      "oid": "266204e457b8f6a5c2ce4f918df02e82be8c992c",
       "path": ".opencode/agents/fixer.md"
     },
     {
       "mode": "100644",
-      "oid": "c8a35d53cc6deb6ed6dbf7c1d2485059b1f29be1",
+      "oid": "234bc215b894f695862c437dbcba03b488cdbf96",
       "path": ".opencode/agents/planner.md"
     },
     {
@@ -29,7 +29,7 @@
     },
     {
       "mode": "100644",
-      "oid": "475733853d0b632dacebeffd336f7e79f8b29da1",
+      "oid": "fa08755f2d82ba6cbe81897a97a22485c013350d",
       "path": ".opencode/commands/deliver-issue.md"
     },
     {
