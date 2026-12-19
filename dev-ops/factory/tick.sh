@@ -847,8 +847,11 @@ print(data.get("qa_deploy") or "ok", data.get("e2e") or "ok")
   fi
   if [[ ${#reasons[@]} -gt 0 ]]; then
     MAIN_BROKEN=1
-    emit_event main_broken reason="$(IFS=,; printf '%s' "${reasons[*]}")"
-    ensure_main_broken_issue "$(IFS=,; printf '%s' "${reasons[*]}")" "$details" || true
+    local reason_list
+    reason_list="$(printf '%s,' "${reasons[@]}")"
+    reason_list="${reason_list%,}"
+    emit_event main_broken reason="$reason_list"
+    ensure_main_broken_issue "$reason_list" "$details" || true
   else
     emit_event main_healthy
   fi
