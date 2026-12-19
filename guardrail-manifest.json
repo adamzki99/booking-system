@@ -1,6 +1,6 @@
 {
-  "approved_at": "2026-12-19T13:38:43Z",
-  "approved_commit": "9493711fa439a1121f6669b7a8cc153fca114103",
+  "approved_at": "2026-12-19T13:49:26Z",
+  "approved_commit": "2e6b3b373233f9898d464d4b8107cbfb31da7df1",
   "entries": [
     {
       "mode": "100644",
@@ -79,6 +79,16 @@
     },
     {
       "mode": "100644",
+      "oid": "271d38bbde9154f92f294ee12d895a3aec33490f",
+      "path": ".opencode/skills/db-migration/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "4629a4b4fd91ef3640f56342b946fdcaf921f2cc",
+      "path": ".opencode/skills/db-migration/SKILL.md"
+    },
+    {
+      "mode": "100644",
       "oid": "288a6d7d4b560271a5f1a62bc229bee2922f3039",
       "path": ".opencode/skills/dev-server-ssh/.source"
     },
@@ -131,6 +141,16 @@
       "mode": "100644",
       "oid": "7f1522d2f11506ee205275ab7c282aa52366ecf6",
       "path": ".opencode/skills/domain-modeling/agents/openai.yaml"
+    },
+    {
+      "mode": "100644",
+      "oid": "8dee6d7db4011175cd6534fda99898781fb5aac2",
+      "path": ".opencode/skills/es-feature/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "dd2c910b72a7488baf33b3a9724824d24c2efece",
+      "path": ".opencode/skills/es-feature/SKILL.md"
     },
     {
       "mode": "100644",
@@ -254,6 +274,16 @@
     },
     {
       "mode": "100644",
+      "oid": "00c904b3e027493da29de4bf3b88505ae1826293",
+      "path": ".opencode/skills/notification/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "94b8e5f281be5867f9bf9eb6afb3ea7776b96126",
+      "path": ".opencode/skills/notification/SKILL.md"
+    },
+    {
+      "mode": "100644",
       "oid": "9a27fae9949452e4ab58110cbcd4aa85193900f5",
       "path": ".opencode/skills/playwright-e2e/.source"
     },
@@ -296,6 +326,16 @@
       "mode": "100644",
       "oid": "19606d55eeba3c67ec0a25f5e0c20f6129ed479e",
       "path": ".opencode/skills/safe-refactor/agents/openai.yaml"
+    },
+    {
+      "mode": "100644",
+      "oid": "c85ab171e9b478c9f949fe28feaa3ef9891d8333",
+      "path": ".opencode/skills/sidecar-rule/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "dd5ccb326d83bfdfb38faafacb3605e0d923cb63",
+      "path": ".opencode/skills/sidecar-rule/SKILL.md"
     },
     {
       "mode": "100644",
