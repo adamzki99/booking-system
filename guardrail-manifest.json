@@ -1,6 +1,6 @@
 {
-  "approved_at": "2026-12-19T13:28:25Z",
-  "approved_commit": "3ae908fafb71e3b1314b2635a281361fe6d584ba",
+  "approved_at": "2026-12-19T13:38:43Z",
+  "approved_commit": "9493711fa439a1121f6669b7a8cc153fca114103",
   "entries": [
     {
       "mode": "100644",
@@ -131,6 +131,46 @@
       "mode": "100644",
       "oid": "7f1522d2f11506ee205275ab7c282aa52366ecf6",
       "path": ".opencode/skills/domain-modeling/agents/openai.yaml"
+    },
+    {
+      "mode": "100644",
+      "oid": "0a50be930ad365a5f8207d175d00491e3e19bce5",
+      "path": ".opencode/skills/factory-code-review/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "25dce25bf266984b4983d0c99ec0c5b14e081f1d",
+      "path": ".opencode/skills/factory-code-review/SKILL.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "9e4268269d64f732d2b1683d0c341f90da0d460f",
+      "path": ".opencode/skills/factory-diagnosing-bugs/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "be04bd0e9e5088278c7c9aa79dde5da5b557b872",
+      "path": ".opencode/skills/factory-diagnosing-bugs/SKILL.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "3b81ef0ea09b5213af3eff9839ad77f2de792bee",
+      "path": ".opencode/skills/factory-pr/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "e3cc997e8885f5b68bdb44c87918651b8d5238e6",
+      "path": ".opencode/skills/factory-pr/SKILL.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "6c3b0ca0b4042d0b9dff6bb4b09eafc44ddfc989",
+      "path": ".opencode/skills/factory-tdd/.source"
+    },
+    {
+      "mode": "100644",
+      "oid": "f71ec76901715ab3d90bbe5b936dce71f4ad240e",
+      "path": ".opencode/skills/factory-tdd/SKILL.md"
     },
     {
       "mode": "100644",
