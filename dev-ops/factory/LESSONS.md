@@ -1,0 +1,17 @@
+# Factory lessons
+
+Append-only record of failed factory sessions, written only by `tick.sh`.
+Each entry has the issue or PR number, the failure class and at most 20 lines
+of session output. Builders read this file; nobody edits it by hand.
+
+### 2026-12-19T12:48:59Z - #1 - auth
+
+```
+(no session output captured)
+```
+
+### 2026-12-19T12:49:32Z - #1 - unknown
+
+```
+(no session output captured)
+```

@@ -18,6 +18,13 @@ APPROVED_LABEL="owner approved"
 PLAN_MARKER='<!-- factory:plan -->'
 BUILD_MARKER='<!-- factory:build -->'
 BLOCKED_LABEL="factory-blocked"
+MAIN_BROKEN_LABEL="factory-main-broken"
+MAIN_BROKEN_MARKER="<!-- factory:main-broken -->"
+MAIN_HEALTH_SIGNAL_FILE="${FACTORY_MAIN_HEALTH_SIGNAL:-}"
+LESSONS_FILE="${FACTORY_LESSONS_FILE:-$REPO_ROOT/dev-ops/factory/LESSONS.md}"
+MAIN_BROKEN=0
+FACTORY_LAST_FAILURE_REASON=""
+FACTORY_LAST_FAILURE_OUTPUT=""
 OWNER_REVIEW_LABEL="needs-owner-review"
 DRY_RUN=0
 RECONCILE_IN_DRY_RUN=0
@@ -762,6 +769,106 @@ open_factory_pr_for_issue() {
   printf '%s\n' "$GH_OUT"
 }
 
+# Main-branch health gate (issue #195). A failed push run on main, a failed QA
+# deploy or a failed e2e signal pauses new build sessions and keeps one
+# factory-main-broken issue updated.
+ensure_main_broken_label() {
+  gh_run_capture "main_broken_label" gh label create "$MAIN_BROKEN_LABEL" \
+    --description "Factory paused: main branch health check failed" \
+    --color "B60205" --force >/dev/null 2>&1 || true
+}
+
+main_health_issue_number() {
+  if ! gh_run_capture "main_broken_issue" gh issue list --state open \
+      --label "$MAIN_BROKEN_LABEL" --limit 1 --json number --jq '.[0].number // empty'; then
+    return 1
+  fi
+  printf '%s' "$GH_OUT"
+}
+
+ensure_main_broken_issue() { # $1 reason, $2 details
+  local reason="$1" details="$2" number="" body
+  ensure_main_broken_label
+  body="$MAIN_BROKEN_MARKER
+Main branch health check failed: $reason
+
+$details
+
+Owner policy: fix or revert the offending change on main. The factory pauses
+new builds while this issue is open; close it once main is green."
+  if ! number="$(main_health_issue_number)"; then
+    log "could not query the main-broken issue"
+    return 1
+  fi
+  if [[ -n "$number" ]]; then
+    gh_run_capture "main_broken_comment" gh issue comment "$number" --body "$body" \
+      || log "could not comment on main-broken issue #$number"
+    log "main broken: updated issue #$number"
+  else
+    if gh_run_capture "main_broken_create" gh issue create \
+        --title "Factory: main branch is broken" --label "$MAIN_BROKEN_LABEL" --body "$body"; then
+      log "main broken: created issue ${GH_OUT:-}"
+    else
+      log "could not create the main-broken issue"
+    fi
+  fi
+}
+
+check_main_health() {
+  local conclusion status head_sha qa e2e reasons=() details=""
+  MAIN_BROKEN=0
+  if gh_run_capture "main_health" gh run list --branch main --event push --limit 1 \
+      --json conclusion,status,headSha,displayTitle; then
+    read -r conclusion status head_sha < <(printf '%s' "$GH_OUT" | python3 -c '
+import json, sys
+runs = json.load(sys.stdin) or [{}]
+run = runs[0] if runs else {}
+print(run.get("conclusion") or "-", run.get("status") or "-", run.get("headSha") or "-")
+')
+    if [[ "$status" == "completed" && "$conclusion" =~ ^(failure|cancelled|timed_out|action_required|startup_failure)$ ]]; then
+      reasons+=("main-ci-$conclusion")
+      details+="Latest main push run $head_sha concluded $conclusion."$'\n'
+    fi
+  else
+    log "could not read main branch health; continuing"
+  fi
+  if [[ -n "$MAIN_HEALTH_SIGNAL_FILE" && -f "$MAIN_HEALTH_SIGNAL_FILE" ]]; then
+    read -r qa e2e < <(python3 -c '
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+print(data.get("qa_deploy") or "ok", data.get("e2e") or "ok")
+' "$MAIN_HEALTH_SIGNAL_FILE" 2>/dev/null || printf 'ok ok\n')
+    if [[ "$qa" =~ ^(failure|failed)$ ]]; then
+      reasons+=("qa-deploy-failed"); details+="QA deploy reported failure."$'\n'
+    fi
+    if [[ "$e2e" =~ ^(failure|failed)$ ]]; then
+      reasons+=("e2e-failed"); details+="QA e2e reported failure."$'\n'
+    fi
+  fi
+  if [[ ${#reasons[@]} -gt 0 ]]; then
+    MAIN_BROKEN=1
+    local reason_list
+    reason_list="$(printf '%s,' "${reasons[@]}")"
+    reason_list="${reason_list%,}"
+    emit_event main_broken reason="$reason_list"
+    ensure_main_broken_issue "$reason_list" "$details" || true
+  else
+    emit_event main_healthy
+  fi
+}
+
+# Only tick.sh writes LESSONS.md; the builder reads it.
+record_session_lesson() { # $1 issue or PR ref
+  local ref="$1" excerpt
+  excerpt="$(printf '%s\n' "${FACTORY_LAST_FAILURE_OUTPUT:-}" | tail -n 20)"
+  [[ -n "$excerpt" ]] || excerpt="(no session output captured)"
+  mkdir -p "$(dirname "$LESSONS_FILE")" 2>/dev/null || true
+  {
+    printf '\n### %s - #%s - %s\n\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ref" "${FACTORY_LAST_FAILURE_REASON:-unknown}"
+    printf '%s\n%s\n%s\n' '```' "$excerpt" '```'
+  } >> "$LESSONS_FILE" 2>/dev/null || log "could not write $LESSONS_FILE"
+}
+
 # The orchestrator, not the agent, decides whether factory work is merged.
 # Primary-model work is armed for squash auto-merge once ci-gate passes.
 # Fallback-model work is never auto-merged: it gets the owner-review label.
@@ -1417,6 +1524,7 @@ start_session() { # $1 kind, $2 issue_id, $3 pr_number, $4 title, $5 model, $6 b
   # receive a token that is valid for the full session timeout.
   if ! mint_factory_github_token; then
     record_token_refresh_failure "$kind" "$ref" "$run_id" "$model" "$trace_id" "$issue_id" "$pr_number" "primary"
+    FACTORY_LAST_FAILURE_REASON=auth; FACTORY_LAST_FAILURE_OUTPUT=""
     finalize_session_log "$logfile" 0
     return 1
   fi
@@ -1542,6 +1650,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           # Refresh in the parent before the backup invocation as well.
           if ! mint_factory_github_token; then
             record_token_refresh_failure "$kind" "$ref" "$run_id" "$backup" "$trace_id" "$issue_id" "$pr_number" "backup"
+            FACTORY_LAST_FAILURE_REASON=auth; FACTORY_LAST_FAILURE_OUTPUT=""
             finalize_session_log "$logfile" 0
             return 1
           fi
@@ -1606,6 +1715,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
               build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
               fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
             esac
+            FACTORY_LAST_FAILURE_REASON="$bfail_reason"; FACTORY_LAST_FAILURE_OUTPUT="$bout"
             finalize_session_log "$logfile" 0
             return "$bstatus"
           fi
@@ -1654,6 +1764,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           # Refresh in the parent before the last-resort invocation.
           if ! mint_factory_github_token; then
             record_token_refresh_failure "$kind" "$ref" "$run_id" "$FREE_MODEL" "$trace_id" "$issue_id" "$pr_number" "free"
+            FACTORY_LAST_FAILURE_REASON=auth; FACTORY_LAST_FAILURE_OUTPUT=""
             finalize_session_log "$logfile" 0
             return 1
           fi
@@ -1718,6 +1829,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
             build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
             fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
           esac
+          FACTORY_LAST_FAILURE_REASON="$ffail_reason"; FACTORY_LAST_FAILURE_OUTPUT="$fout"
           finalize_session_log "$logfile" 0
           return "$fstatus"
         fi
@@ -1743,6 +1855,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
           fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
         esac
+        FACTORY_LAST_FAILURE_REASON="$failure_reason"; FACTORY_LAST_FAILURE_OUTPUT="$out"
         finalize_session_log "$logfile" 0
         return "$status"
         ;;
@@ -1794,6 +1907,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
           fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
         esac
+        FACTORY_LAST_FAILURE_REASON="$failure_reason"; FACTORY_LAST_FAILURE_OUTPUT="$out"
         finalize_session_log "$logfile" 0
         return "$status"
         ;;
@@ -1825,6 +1939,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
     build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
     fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
   esac
+  FACTORY_LAST_FAILURE_REASON="$failure_reason"; FACTORY_LAST_FAILURE_OUTPUT="$out"
   finalize_session_log "$logfile" 0
   return "$status"
 }
@@ -2089,6 +2204,7 @@ Context (issue body and trusted comments):
 $context" "${tier_label:-default}" ""; then
     apply_plan_labels "$issue" || TICK_RC=1
   else
+    record_session_lesson "$issue"
     TICK_RC=1
   fi
   release_claim "$plan_claim"
@@ -2226,6 +2342,7 @@ Context (issue/PR body and trusted comments):
 $fix_context" "${tier_label:-default}" "${area_labels:-}"; then
         orchestrate_session_merge "fix" "$issue_number" "$pr_number" "$model" || fix_failures=$((fix_failures + 1))
       else
+        record_session_lesson "$issue_number"
         fix_failures=$((fix_failures + 1))
       fi
       release_claim "$claim_dir"
@@ -2237,6 +2354,7 @@ $fix_context" "${tier_label:-default}" "${area_labels:-}"; then
 fi
 
 # Build path, sub-path 2
+check_main_health
 build_issue=""
 build_candidates_output=""
 build_err="$(mktemp)"
@@ -2283,6 +2401,11 @@ while IFS= read -r candidate; do
   break
 done <<< "$build_candidates_output"
 
+if [[ "$MAIN_BROKEN" -eq 1 && -n "$build_issue" ]]; then
+  log "main branch is broken; pausing build of #$build_issue"
+  emit_event build_paused issue="$build_issue" reason="main_broken"
+  build_issue=""
+fi
 if [[ -n "$build_issue" ]]; then
   emit_event issue.detected issue_id="$build_issue" kind="build"
   emit_event build_selected issue="$build_issue"
@@ -2397,6 +2520,7 @@ $build_context" "${tier_label:-default}" "${area_labels:-}"; then
           build_pr="$(open_factory_pr_for_issue "$build_issue" 2>/dev/null || true)"
           orchestrate_session_merge "build" "$build_issue" "$build_pr" "$model" || TICK_RC=1
         else
+          record_session_lesson "$build_issue"
           TICK_RC=1
         fi
         release_claim "$build_claim"
