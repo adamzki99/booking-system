@@ -204,7 +204,11 @@ jobs:
           else
             range="HEAD^..HEAD"
           fi
-          mapfile -t files < <(git diff --name-only "$range" -- dev-ops | grep '\.sh$' || true)
+          mapfile -t changed < <(git diff --name-only "$range" -- dev-ops | grep '\.sh$' || true)
+          files=()
+          for file in "${changed[@]}"; do
+            [[ -f "$file" ]] && files+=("$file")
+          done
           if [[ ${#files[@]} -eq 0 ]]; then
             echo "no changed shell scripts"
             exit 0
