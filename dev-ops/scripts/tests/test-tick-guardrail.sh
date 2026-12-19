@@ -42,6 +42,7 @@ exit 0
 EOF
 cat > "$stubs/opencode" <<'EOF'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "models" ]]; then exit 0; fi
 printf '%s\n' "$*" >> "$OPENCODE_LOG"
 if [[ "${1:-}" == "--version" ]]; then printf 'test\n'; fi
 exit 0

@@ -44,6 +44,7 @@ SH
 
 cat > "$stubs/opencode" <<'SH'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "models" ]]; then exit 0; fi
 if [[ "${1:-}" != "--version" ]]; then
   printf 'token=%s proxy=%s\n' "${GH_TOKEN:-}" "${HTTPS_PROXY:-}" >> "$OPENCODE_LOG"
 fi

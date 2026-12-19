@@ -38,6 +38,11 @@ labels:
     model: opencode-go/beam-free
     backup_model: opencode/mimo-v2.6-flash-free
     family: beam
+  # Fix sessions for ordinary CI failures (changes-requested keeps the issue tier).
+  fix-task:
+    model: opencode-go/deepseek-v4-pro
+    backup_model: opencode/deepseek-v4.1-flash-free
+    family: deepseek
   # Independent reviewer. Must be a different family from the builder model.
   review-task:
     model: opencode-go/kimi-k3.1-pro

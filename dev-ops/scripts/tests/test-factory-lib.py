@@ -1089,3 +1089,60 @@ def test_models_config_accepts_family():
         config = yaml.safe_load(f)
     assert factory.validate_models(config) is True
     assert config["labels"]["review-task"]["family"]
+
+
+def test_planning_resolves_the_plan_task_model():
+    entries = {
+        "plan-task": {"model": "m/planner"},
+        "default": {"model": "m/default"},
+    }
+    model, _, tier = factory.model_for_labels(entries, ["plan-task"])
+    assert model == "m/planner"
+    assert tier == "plan-task"
+
+
+def test_validate_model_ids_names_a_missing_id():
+    entries = {"a": {"model": "m/present"}, "b": {"model": "m/missing", "backup_model": "m/backup"}}
+    missing = factory.validate_model_ids(entries, ["m/present", "m/backup"])
+    assert missing == ["m/missing"]
+    assert factory.validate_model_ids(entries, ["m/present", "m/missing", "m/backup"]) == []
+
+
+def test_validate_model_ids_accepts_base_model_for_variant():
+    entries = {"a": {"model": "m/beam#high"}}
+    assert factory.validate_model_ids(entries, ["m/beam"]) == []
+
+
+def test_fix_routing_uses_fix_task_for_ci_and_issue_tier_for_changes_requested():
+    entries = {
+        "heavy-build-task": {"model": "m/heavy", "backup_model": "m/heavy-backup"},
+        "fix-task": {"model": "m/fix", "backup_model": "m/fix-backup"},
+        "default": {"model": "m/default", "backup_model": "m/default-backup"},
+    }
+    model, backup, tier = factory.model_for_fix(entries, ["heavy-build-task"], ["ci-failed"])
+    assert (model, backup, tier) == ("m/fix", "m/fix-backup", "fix-task")
+    model, _, tier = factory.model_for_fix(entries, ["heavy-build-task"], ["changes-requested"])
+    assert (model, tier) == ("m/heavy", "heavy-build-task")
+
+
+def test_tier_floor_raises_for_migrations_and_factory_paths():
+    assert factory.tier_floor("trivial-task", ["product/backend/migrations/0001.sql"]) == "standard-build-task"
+    assert factory.tier_floor("trivial-task", ["product/backend/internal/auth/token.go"]) == "standard-build-task"
+    assert factory.tier_floor("light-build-task", ["product/backend/internal/eventstore/store.go"]) == "heavy-build-task"
+    assert factory.tier_floor("light-build-task", ["dev-ops/factory/tick.sh"]) == "heavy-build-task"
+    assert factory.tier_floor("light-build-task", ["product/frontend-solid/src/App.tsx"]) == "light-build-task"
+
+
+def test_validate_model_ids_cli_fails_and_names_the_missing_id(tmp_path):
+    import subprocess, sys
+    config = tmp_path / "models.yaml"
+    config.write_text("labels:\n  default:\n    model: m/present\n  extra:\n    model: m/missing\n", encoding="utf-8")
+    available = tmp_path / "models.txt"
+    available.write_text("m/present\n", encoding="utf-8")
+    script = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "lib", "factory.py")
+    result = subprocess.run(
+        [sys.executable, script, "validate-model-ids", str(config), str(available)],
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "m/missing" in result.stdout

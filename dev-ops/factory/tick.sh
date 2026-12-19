@@ -6,8 +6,11 @@
 #
 set -euo pipefail
 
-# cron (and other minimal environments) may not include ~/.opencode/bin on PATH
-export PATH="${HOME}/.opencode/bin:${PATH}"
+# cron (and other minimal environments) may not include ~/.opencode/bin on PATH.
+# Keep an opencode that is already on PATH (tests and packaged installs) first.
+if ! command -v opencode >/dev/null 2>&1; then
+  export PATH="${HOME}/.opencode/bin:${PATH}"
+fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
@@ -1077,6 +1080,34 @@ model_for_labels() {
   python3 "$SCRIPT_DIR/lib/factory.py" model-for-labels "$MODELS_CONFIG" "$@"
 }
 
+model_for_fix() { # $1 reasons, rest issue labels
+  local reasons="$1"; shift
+  python3 "$SCRIPT_DIR/lib/factory.py" model-for-fix "$MODELS_CONFIG" "$reasons" "$@"
+}
+
+issue_paths() { # $1 issue
+  if ! gh_run_capture "issue_paths" gh issue view "$1" --json body --jq .body; then
+    return 0
+  fi
+  printf '%s\n' "$GH_OUT" | grep -oE '(product|projects|dev-ops)/[A-Za-z0-9._/-]+' | sort -u || true
+}
+
+# Refuse to start sessions when a configured model or backup does not exist.
+# Skipped when the provider list cannot be read (offline or a test stub).
+validate_configured_models() {
+  local available="" missing=""
+  available="$( { opencode models opencode-go 2>/dev/null; opencode models opencode 2>/dev/null; } || true )"
+  if [[ -z "$available" ]]; then
+    emit_event model_validation_skipped reason="no-model-list"
+    return 0
+  fi
+  if ! missing="$(printf '%s\n' "$available" | python3 "$SCRIPT_DIR/lib/factory.py" validate-model-ids "$MODELS_CONFIG" - 2>&1)"; then
+    emit_event model_unavailable missing="$missing"
+    die "configured models are unavailable: $missing"
+  fi
+  emit_event model_validation_ok
+}
+
 is_usage_filled() {
   local out="${1,,}"
   local res reason
@@ -1283,7 +1314,7 @@ questions in the plan and label the issue needs-info.
 EOF
 }
 
-build_prompt() { # $1 issue number, $2 area labels
+build_prompt() { # $1 issue number, $2 area labels, $3 model, $4 tier
   cat << EOF
 You are the builder agent of this software factory. Implement GitHub issue #$1
 and take it to a reviewed, ready-for-review pull request. Follow
@@ -1295,6 +1326,8 @@ Parameters:
 - Allowed labels: $(prompt_labels)
 - Skills: $(prompt_skills build "$2")
 - Local checks before the PR: $(check_hint "$2")
+- In the PR body include: Model: $3
+- In the PR body include: Tier: $4
 
 You do not merge: the orchestrator decides after this session.
 Mark the PR ready with gh pr ready once every required check passes.
@@ -2187,6 +2220,7 @@ resolve_factory_config
 emit_event tick_start opencode_version="$(opencode --version 2>/dev/null || echo unknown)"
 check_factory_config_drift
 check_guardrail_drift
+validate_configured_models
 
 plan_candidates=()
 plan_candidate_index=0
@@ -2267,7 +2301,7 @@ run_plan_action() {
   plan_count=$((plan_count + 1))
 
   emit_event issue.detected issue_id="$issue" kind="plan"
-  IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels)
+  IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels plan-task)
   emit_event plan_selected issue="$issue" model="${model:-}" backup_model="${backup_model:-}" tier_label="${tier_label:-default}"
   if [[ "$DRY_RUN" == 1 ]]; then
     log "dry-run: would plan issue #$issue (model: ${model:-opencode default}, backup: ${backup_model:-none}, on-usage-filled: $ON_USAGE_FILLED)"
@@ -2359,7 +2393,7 @@ if [[ "$MAX_FIX_SESSIONS" -gt 0 ]]; then
       fi
     fi
     mapfile -t labels < <(issue_labels "$issue_number" 2>/dev/null || true)
-    IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels "${labels[@]}")
+    IFS=$'\t' read -r model backup_model tier_label < <(model_for_fix "$reasons" "${labels[@]}")
     area_labels="$(printf '%s\n' "${labels[@]}" | grep -E '^(backend|frontend|dev-ops)$' | paste -sd, - 2>/dev/null || true)"
     emit_event fix_selected pr="$pr_number" issue="$issue_number" reasons="$reasons" model="${model:-}" backup_model="${backup_model:-}" tier_label="${tier_label:-default}" area_labels="${area_labels:-}"
     if [[ "$DRY_RUN" == 1 ]]; then
@@ -2588,6 +2622,13 @@ fi
 if [[ -n "$build_issue" ]]; then
   mapfile -t labels < <(issue_labels "$build_issue" 2>/dev/null || true)
   IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels "${labels[@]}")
+  mapfile -t build_paths < <(issue_paths "$build_issue")
+  effective_tier="$(python3 "$SCRIPT_DIR/lib/factory.py" tier-floor "$tier_label" "${build_paths[@]}")"
+  if [[ "$effective_tier" != "$tier_label" ]]; then
+    emit_event tier_floor_applied issue="$build_issue" planned="$tier_label" effective="$effective_tier"
+    labels+=("$effective_tier")
+    IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels "${labels[@]}")
+  fi
   area_labels="$(printf '%s\n' "${labels[@]}" | grep -E '^(backend|frontend|dev-ops)$' | paste -sd, - 2>/dev/null || true)"
   if [[ "$DRY_RUN" == 1 ]]; then
     log "dry-run: would build issue #$build_issue (model: ${model:-opencode default}, backup: ${backup_model:-none}, on-usage-filled: $ON_USAGE_FILLED)"
@@ -2598,7 +2639,7 @@ if [[ -n "$build_issue" ]]; then
       log "issue #$build_issue already claimed for build; skipping"
       emit_event claim_conflict issue="$build_issue" reason="${build_claim:-claim-failed}" kind="build"
     else
-      build_base_prompt="$(build_prompt "$build_issue" "$area_labels")"
+      build_base_prompt="$(build_prompt "$build_issue" "$area_labels" "$model" "$tier_label")"
       if ! build_context="$(prompt_context "$build_issue")"; then
         log "could not build trusted context for issue #$build_issue; skipping session"
         emit_event marker_skip issue="$build_issue" reason="context-unavailable"

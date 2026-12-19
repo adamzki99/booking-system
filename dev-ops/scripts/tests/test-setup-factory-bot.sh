@@ -75,6 +75,7 @@ SH
 
 cat > "$stubs/opencode" <<'SH'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "models" ]]; then exit 0; fi
 printf 'opencode %s\n' "$*" >> "$SETUP_CMD_LOG"
 exit 0
 SH
