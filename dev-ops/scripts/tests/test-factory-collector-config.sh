@@ -46,7 +46,7 @@ service:
     traces/otlp:
       exporters: [file/factory]
 EOF
-  container="$(docker run -d --rm --name "factory-collector-$$" \
+  container="$(docker run -d --name "factory-collector-$$" \
     -e FACTORY_LOG_DIR=/logs -e HOST_NAME=test-host \
     -e CLICKHOUSE_ENDPOINT=tcp://127.0.0.1:9000 -e CLICKHOUSE_COLLECTOR_PASSWORD=test \
     -e LANGFUSE_OTLP_ENDPOINT=http://127.0.0.1:1 \
@@ -62,6 +62,7 @@ EOF
   done
   if [[ ! -s "$tmp/out/records.json" ]]; then
     fail "collector produced no record"
+    docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}}' "$container" >&2 || true
     docker logs "$container" >&2 || true
   else
     python3 - "$tmp/out/records.json" "$fixture_ts" <<'PY' && pass "collector timestamp equals the fixture" || fail "collector timestamp mismatch"
