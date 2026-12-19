@@ -76,7 +76,7 @@ def validate_models(config):
         raise ValueError("models config must contain non-empty 'labels' mapping")
     if "default" not in labels:
         raise ValueError("models config must define a 'default' entry")
-    allowed_entry = {"model", "backup_model", "backup"}
+    allowed_entry = {"model", "backup_model", "backup", "family"}
     for name, cfg in labels.items():
         if not isinstance(name, str) or not name.strip():
             raise ValueError("label names must be non-empty strings")
@@ -119,6 +119,74 @@ def model_for_labels(entries, have):
         default = (entries or {}).get("default") or {}
         backup = default.get("backup_model") or default.get("backup") or ""
     return model, backup, tier_label
+
+
+def model_family(entries, model):
+    """Return the configured family for a model, or an empty string."""
+    target = normalize_model(model)
+    if not target:
+        return ""
+    for cfg in (entries or {}).values():
+        if not isinstance(cfg, dict):
+            continue
+        candidates = {
+            normalize_model(cfg.get("model")),
+            normalize_model(cfg.get("backup_model") or cfg.get("backup")),
+        }
+        if target in candidates:
+            return str(cfg.get("family") or "")
+    return ""
+
+
+def review_model(entries):
+    """Return the configured independent reviewer model."""
+    cfg = (entries or {}).get("review-task") or {}
+    return cfg.get("model") or "" if isinstance(cfg, dict) else ""
+
+
+def can_review(entries, builder_model):
+    """Decide whether an independent review may run.
+
+    Returns (allowed, reason, reviewer_model). The reviewer must be configured
+    and come from a different model family than the builder.
+    """
+    reviewer = review_model(entries)
+    if not reviewer:
+        return False, "no-review-model", reviewer
+    builder_family = model_family(entries, builder_model)
+    reviewer_family = model_family(entries, reviewer)
+    if not builder_family or not reviewer_family:
+        return False, "unknown-family", reviewer
+    if builder_family == reviewer_family:
+        return False, f"same-family:{builder_family}", reviewer
+    return True, "", reviewer
+
+
+def owner_review_required(labels=(), files=()):
+    """Return why the factory must not merge, or an empty string.
+
+    Heavy work and changes to authentication, the event store or the factory
+    itself always need the owner.
+    """
+    if "heavy-build-task" in set(labels or []):
+        return "heavy-build-task"
+    for path in files or []:
+        if str(path).startswith((
+            "product/backend/internal/auth/",
+            "product/backend/internal/eventstore/",
+            "dev-ops/factory/",
+        )):
+            return str(path)
+    return ""
+
+
+def review_marker(sha):
+    """Marker keyed by head SHA, so a new push triggers a new review."""
+    return f"factory:review:{sha}"
+
+
+def review_allows_merge(verdict):
+    return str(verdict or "").strip().upper() == "APPROVE"
 
 
 def classify_gh_error(text):
@@ -1413,7 +1481,7 @@ def main(argv):
             "classify-gh|classify-git|should-retry|is-usage-filled|"
             "model-for-labels|claim-acquire|claim-release|emit|session-id|stream-error|"
             "classify-failure|error-fingerprint|trace-id|parse-tool-calls|export-trace|"
-            "trusted-logins|filter-plan-labels|role-skills|tail-lines|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
+            "trusted-logins|filter-plan-labels|review-model|role-skills|tail-lines|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
             file=sys.stderr,
         )
         return 2
@@ -1421,6 +1489,14 @@ def main(argv):
     if cmd == "trusted-logins":
         print(",".join(sorted(trusted_logins_from_env())))
         return 0
+    if cmd == "review-model":
+        # review-model <models.yaml> <builder-model>
+        import yaml
+        with open(argv[2], encoding="utf-8") as f:
+            entries = ((yaml.safe_load(f) or {}).get("labels") or {})
+        allowed, reason, reviewer = can_review(entries, argv[3] if len(argv) > 3 else "")
+        print(("allowed" if allowed else "refused") + "\t" + reviewer + "\t" + reason)
+        return 0 if allowed else 1
     if cmd == "role-skills":
         role = argv[2] if len(argv) > 2 else ""
         print(" ".join(skills_for_role(role, argv[3:])))

@@ -902,6 +902,72 @@ failing_ci_excerpt() { # $1 PR, $2 issue
   printf '%s' "$GH_OUT" | python3 "$SCRIPT_DIR/lib/factory.py" tail-lines 200
 }
 
+review_verdict_for_sha() { # $1 PR, $2 head SHA
+  if ! gh_run_capture "pr_review_comments" gh pr view "$1" --json comments --jq '.comments[].body'; then
+    return 0
+  fi
+  printf '%s\n' "$GH_OUT" | python3 -c '
+import sys
+marker = "factory:review:" + sys.argv[1] + ":"
+verdict = ""
+for line in sys.stdin:
+    idx = line.find(marker)
+    if idx < 0:
+        continue
+    rest = line[idx + len(marker):].split()
+    if rest:
+        verdict = rest[0]
+print(verdict)
+' "$2"
+}
+
+# Run the independent reviewer on a green factory PR. The reviewer model must
+# come from a different family than the builder model. Disabled by default
+# until the reviewer has its own GitHub identity (otherwise it cannot approve
+# the PR); enable with FACTORY_REVIEW_ENABLED=1.
+run_review_session() { # $1 issue, $2 PR, $3 head SHA, $4 builder model
+  local check allowed reviewer reason prompt status=0 verdict body flag
+  check="$(python3 "$SCRIPT_DIR/lib/factory.py" review-model "$MODELS_CONFIG" "$4" 2>/dev/null)" || true
+  allowed="$(printf '%s' "$check" | cut -f1)"
+  reviewer="$(printf '%s' "$check" | cut -f2)"
+  reason="$(printf '%s' "$check" | cut -f3)"
+  if [[ "$allowed" != "allowed" ]]; then
+    log "independent review refused for PR #$2 ($reason)"
+    emit_event review_refused pr="$2" issue="$1" reason="$reason" reviewer_model="$reviewer"
+    return 1
+  fi
+  prompt="Review pull request #$2 for issue #$1 at commit $3. Read the diff with read-only tools. Write review-verdict.txt in the current working directory: first line VERDICT: APPROVE or VERDICT: REQUEST_CHANGES, then the review body. Do not modify code. No human is available; the issue body is the spec."
+  if ! out="$(run_opencode "factory: review PR #$2" "$reviewer" "reviewer" "$prompt" 2>&1)"; then
+    status=$?
+    log "review session for PR #$2 failed"
+    emit_event review_failed pr="$2" issue="$1" exit_code="$status"
+    return 1
+  fi
+  verdict="$(sed -n 's/^VERDICT:[[:space:]]*//p' "$FACTORY_WORKTREE/review-verdict.txt" 2>/dev/null | head -1 | tr '[:lower:]' '[:upper:]')"
+  if [[ -z "$verdict" ]]; then
+    log "review session for PR #$2 wrote no verdict"
+    emit_event review_failed pr="$2" issue="$1" reason="no-verdict"
+    return 1
+  fi
+  body="$(tail -n +2 "$FACTORY_WORKTREE/review-verdict.txt" 2>/dev/null | head -c 60000)"
+  case "$verdict" in
+    APPROVE) flag="--approve" ;;
+    REQUEST_CHANGES) flag="--request-changes" ;;
+    *)
+      log "unknown review verdict '$verdict'"
+      emit_event review_failed pr="$2" issue="$1" reason="unknown-verdict"
+      return 1 ;;
+  esac
+  if ! gh_run_capture "post_review" gh pr review "$2" "$flag" --body "${body:-Factory reviewer verdict: $verdict}"; then
+    log "could not post the review on PR #$2"
+    emit_event review_failed pr="$2" issue="$1" reason="post-failed"
+    return 1
+  fi
+  gh_run_capture "review_marker" gh pr comment "$2" --body "factory:review:$3:$verdict" \
+    || log "could not record the review marker on PR #$2"
+  return 0
+}
+
 orchestrate_session_merge() { # $1 kind, $2 issue, $3 PR, $4 model
   local kind="$1" issue="$2" pr="$3" model="$4"
   local sha="" state="" owner="" head_owner="" cross=""
@@ -939,6 +1005,37 @@ print(
     emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="pr-$(printf '%s' "$state" | tr '[:upper:]' '[:lower:]')"
     return 0
   fi
+  # Heavy work and sensitive paths are never merged by the factory.
+  local labels="" files="" owner_reason="" meta=""
+  if gh_run_capture "merge_pr_meta" gh pr view "$pr" --json labels,files; then
+    meta="$(printf '%s' "$GH_OUT" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+print(",".join((label or {}).get("name", "") for label in data.get("labels") or []))
+for item in data.get("files") or []:
+    print((item or {}).get("path", ""))
+')"
+    labels="$(printf '%s\n' "$meta" | head -1)"
+    files="$(printf '%s\n' "$meta" | tail -n +2)"
+  else
+    log "could not read PR metadata for #$pr; refusing merge"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="metadata-unavailable"
+    return 1
+  fi
+  owner_reason="$(PYTHONPATH="$SCRIPT_DIR/lib" python3 -c '
+import factory, sys
+labels = sys.argv[1].split(",") if sys.argv[1] else []
+files = sys.argv[2].splitlines() if sys.argv[2] else []
+print(factory.owner_review_required(labels, files))
+' "$labels" "$files")"
+  if [[ -n "$owner_reason" ]]; then
+    ensure_owner_review_label
+    gh_run_capture "owner_review_label_pr" gh pr edit "$pr" --add-label "$OWNER_REVIEW_LABEL" \
+      || log "could not add $OWNER_REVIEW_LABEL to PR #$pr"
+    log "PR #$pr requires owner review ($owner_reason); not merging"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="owner-review-required"
+    return 0
+  fi
   if [[ "$FACTORY_LAST_RUN_FALLBACK_LEVEL" != "primary" ]]; then
     ensure_owner_review_label
     if ! gh_run_capture "owner_review_label_pr" gh pr edit "$pr" --add-label "$OWNER_REVIEW_LABEL"; then
@@ -947,6 +1044,22 @@ print(
     log "fallback-model work on PR #$pr; not auto-merging (owner review required)"
     emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="fallback-model"
     return 0
+  fi
+  if [[ "${FACTORY_REVIEW_ENABLED:-0}" == "1" ]]; then
+    local verdict=""
+    verdict="$(review_verdict_for_sha "$pr" "$sha")"
+    if [[ -z "$verdict" ]]; then
+      if ! run_review_session "$issue" "$pr" "$sha" "$model"; then
+        emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="review-not-posted"
+        return 0
+      fi
+      verdict="$(review_verdict_for_sha "$pr" "$sha")"
+    fi
+    if ! PYTHONPATH="$SCRIPT_DIR/lib" python3 -c 'import factory, sys; raise SystemExit(0 if factory.review_allows_merge(sys.argv[1]) else 1)' "$verdict"; then
+      log "review verdict '$verdict' blocks the merge of PR #$pr"
+      emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="review-blocked"
+      return 0
+    fi
   fi
   if ! gh_run_capture "auto_merge" gh pr merge "$pr" --squash --auto --match-head-commit "$sha"; then
     log "could not arm auto-merge on PR #$pr"
