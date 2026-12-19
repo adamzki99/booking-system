@@ -63,6 +63,20 @@ for p in pathlib.Path(sys.argv[1]).rglob("*"):
 PYEOF
 }
 
+tree_hash() { # $1 skill dir
+  bash "$REPO_ROOT/dev-ops/scripts/skill-tree-hash.sh" "$1"
+}
+
+write_source() { # $1 dest, $2 repo, $3 path, $4 ref, $5 local_path
+  local dest="$1" repo="$2" path="$3" ref="$4" local_path="$5"
+  if [[ -n "$local_path" ]]; then
+    printf 'local_path: %s\ntree_hash: %s\n' "$local_path" "$(tree_hash "$dest")" > "$dest/.source"
+  else
+    printf 'repo: %s\npath: %s\nref: %s\ntree_hash: %s\n' \
+      "$repo" "$path" "$ref" "$(tree_hash "$dest")" > "$dest/.source"
+  fi
+}
+
 # Sparse-fetch one skill directory from a remote git repo.
 fetch_skill() { # $1 repo, $2 path, $3 ref, $4 dest
   local repo="$1" path="$2" ref="$3" dest="$4" tmp
@@ -89,7 +103,7 @@ install_local_skill() { # $1 local path, $2 dest
   [[ -f "$src/SKILL.md" ]] || return 1
   mkdir -p "$dest" || return 1
   cp -r "$src/." "$dest/" || return 1
-  printf 'local_path: %s\n' "$local_path" > "$dest/.source"
+  write_source "$dest" "" "" "" "$local_path"
 }
 
 added=()
@@ -97,7 +111,33 @@ while IFS=$'\037' read -r id repo path ref local_path; do
   [[ "$id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "invalid skill id '$id' (use kebab-case)"
   dest="$SKILLS_DIR/$id"
   if [[ -d "$dest" ]]; then
-    log "skip '$id' (already present)"
+    if [[ -n "$local_path" ]]; then
+      log "skip '$id' (already present)"
+      continue
+    fi
+    installed_ref="$(sed -n 's/^ref: //p' "$dest/.source" 2>/dev/null | head -1)"
+    recorded_hash="$(sed -n 's/^tree_hash: //p' "$dest/.source" 2>/dev/null | head -1)"
+    actual_hash="$(tree_hash "$dest")"
+    if [[ "$installed_ref" == "$ref" && "$recorded_hash" == "$actual_hash" ]]; then
+      log "skip '$id' (already present at $ref, tree hash verified)"
+      continue
+    fi
+    tmp_dest="$(mktemp -d)" || die "could not create temp dir"
+    if fetch_skill "$repo" "$path" "$ref" "$tmp_dest"; then
+      if [[ "$installed_ref" != "$ref" ]]; then
+        log "updating '$id' ($installed_ref -> $ref); upstream diff follows"
+        diff -ru "$dest" "$tmp_dest" || true
+      else
+        log "WARNING: '$id' tree hash mismatch; reinstalling from $ref"
+      fi
+      rm -rf "$dest"
+      mv "$tmp_dest" "$dest"
+      write_source "$dest" "$repo" "$path" "$ref" ""
+      added+=("$id")
+    else
+      rm -rf "$tmp_dest"
+      log "WARNING: could not fetch '$id' at $ref; keeping the installed copy"
+    fi
     continue
   fi
   if [[ -n "$local_path" ]]; then
@@ -111,9 +151,10 @@ while IFS=$'\037' read -r id repo path ref local_path; do
     fi
     continue
   fi
-  log "fetching '$id' from $repo ($path${ref:+ @ $ref})"
+  [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || die "'$id' must pin a full 40-character commit SHA (got '${ref:-none}')"
+  log "fetching '$id' from $repo ($path @ $ref)"
   if fetch_skill "$repo" "$path" "$ref" "$dest"; then
-    printf 'repo: %s\npath: %s\nref: %s\n' "$repo" "$path" "${ref:-default}" > "$dest/.source"
+    write_source "$dest" "$repo" "$path" "$ref" ""
     added+=("$id")
   else
     rm -rf "$dest"
