@@ -1589,7 +1589,7 @@ def main(argv):
             "usage: factory.py <validate-models|validate-event|normalize-model|"
             "classify-gh|classify-git|should-retry|is-usage-filled|"
             "model-for-labels|claim-acquire|claim-release|emit|session-id|stream-error|"
-            "classify-failure|error-fingerprint|trace-id|parse-tool-calls|export-trace|"
+            "classify-failure|error-fingerprint|trace-id|parse-tool-calls|export-trace|export-tick-trace|"
             "trusted-logins|filter-plan-labels|review-model|role-skills|session-usage|validate-model-ids|tier-floor|model-for-fix|tail-lines|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
             file=sys.stderr,
         )
@@ -1827,6 +1827,38 @@ def main(argv):
             endpoint=endpoint,
             stream_text=stream_text,
             metadata=metadata,
+        )
+        if ok:
+            print(f"OK: {msg}")
+            return 0
+        print(f"ERR: {msg}", file=sys.stderr)
+        return 1
+    if cmd == "export-tick-trace":
+        # export-tick-trace <trace_id> <span_id> <endpoint|-> <start_ns> <end_ns> [k=v ...]
+        if len(argv) < 7:
+            print("usage: factory.py export-tick-trace <trace_id> <span_id> <endpoint|-> <start_ns> <end_ns> [k=v ...]", file=sys.stderr)
+            return 2
+        trace_id, span_id = argv[2], argv[3]
+        endpoint = argv[4]
+        if endpoint == "-":
+            endpoint = os.environ.get("FACTORY_OTLP_TRACES_ENDPOINT", "") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+        try:
+            start_ns, end_ns = int(argv[5]), int(argv[6])
+        except ValueError:
+            print("start_ns and end_ns must be integers", file=sys.stderr)
+            return 2
+        metadata = {}
+        for a in argv[7:]:
+            if "=" in a:
+                k, v = a.split("=", 1)
+                metadata[k] = v
+        lib_dir = os.path.dirname(os.path.abspath(__file__))
+        if lib_dir not in sys.path:
+            sys.path.insert(0, lib_dir)
+        from factory_trace import export_tick_trace
+        ok, msg = export_tick_trace(
+            trace_id=trace_id, span_id=span_id, endpoint=endpoint,
+            start_ns=start_ns, end_ns=end_ns, metadata=metadata,
         )
         if ok:
             print(f"OK: {msg}")

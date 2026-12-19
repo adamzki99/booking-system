@@ -158,6 +158,11 @@ Run events carry token, cost, tool, skill and file fields (`input_tokens`,
 aliases `tokens_in`, `tokens_out`, `cost` and `pr`. `factory.py session-usage
 <logfile>` prints the same summary for a recorded stream.
 
+Every event carries `trace_id`, the single trace for the tick, so JSONL logs
+join the exported spans. The `factory.tick` root span is exported at exit and
+each session span (`factory.plan`, `factory.build`, `factory.fix`) is its
+child.
+
 `factory.queue` is emitted once per tick (also in dry-run) with integer counts:
 `infant` (open, no labels), `planned` (has plan marker, not approved),
 `approved_waiting` (approved, no factory PR), `in_pr` (open factory PR),
