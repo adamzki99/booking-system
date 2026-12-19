@@ -128,3 +128,9 @@ skills:
 
   - id: notification
     local_path: dev-ops/skills/notification
+
+  - id: ui-conventions
+    local_path: dev-ops/skills/ui-conventions
+
+  - id: e2e
+    local_path: dev-ops/skills/e2e
