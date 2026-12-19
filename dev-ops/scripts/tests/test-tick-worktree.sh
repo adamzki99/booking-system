@@ -101,6 +101,7 @@ run_tick() { # $1 log name; extra args passed through
     FACTORY_LOG_FILE="$tmp/$name-events.jsonl" \
     FACTORY_METRICS_DIR="$tmp/$name-metrics" \
     FACTORY_SESSION_LOG_DIR="$tmp/$name-sessions" \
+    FACTORY_LESSONS_FILE="$tmp/LESSONS.md" \
     FACTORY_CLAIM_DIR="$tmp/$name-claims" \
     FACTORY_LOGIN="factory-bot" FACTORY_TRUSTED_LOGINS="owner" \
     FACTORY_GITHUB_APP_ID="123" FACTORY_GITHUB_APP_PRIVATE_KEY_FILE="$key" \
@@ -144,6 +145,7 @@ env -u GH_TOKEN -u GITHUB_TOKEN \
   GH_LOG="$gh_log" OPENCODE_LOG="$opencode_log" \
   FACTORY_WORKTREE="$blocked" FACTORY_CONTAINER_MODE=0 \
   FACTORY_LOG_FILE="$tmp/bad-events.jsonl" FACTORY_SESSION_LOG_DIR="$tmp/bad-sessions" \
+  FACTORY_LESSONS_FILE="$tmp/LESSONS.md" \
   FACTORY_CLAIM_DIR="$tmp/bad-claims" FACTORY_LOGIN="factory-bot" \
   bash "$TICK" --dry-run >"$tmp/bad.log" 2>&1
 rc=$?
