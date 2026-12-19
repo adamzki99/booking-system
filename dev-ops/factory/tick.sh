@@ -784,7 +784,7 @@ Built in PR #$2 (head $3); the orchestrator armed squash auto-merge."
 
 orchestrate_session_merge() { # $1 kind, $2 issue, $3 PR, $4 model
   local kind="$1" issue="$2" pr="$3" model="$4"
-  local sha="" same_repo="" state="" owner="" head_owner="" cross=""
+  local sha="" state="" owner="" head_owner="" cross=""
   if [[ -z "$pr" ]]; then
     log "no PR found for #$issue after $kind session; no merge action"
     emit_event session_outcome kind="$kind" issue="$issue" pr="" model="$model" head_sha="" auto_merge="off" reason="no-pr"
