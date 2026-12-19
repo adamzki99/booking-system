@@ -500,9 +500,10 @@ docker compose up -d
 How events reach it:
 
 - Same host: bind-mount `FACTORY_LOG_DIR` read-only into the collector.
-- Other host: run the optional remote shipper config in
-  [`otel-collector.yaml`](otel-collector.yaml), which tails the same JSONL with
-  `file_storage` and exports OTLP/HTTP to `FACTORY_OTLP_ENDPOINT`.
+- Other host: run the same collector configuration from
+  [`monitoring/otel-collector/config.yaml`](monitoring/otel-collector/config.yaml)
+  on that host with `FACTORY_LOG_DIR` pointing at the JSONL directory; it keeps
+  `file_storage` offsets and exports to the configured backends.
 
 Cron (keep human output separate):
 
@@ -585,4 +586,3 @@ set for quota fallback.
 - `discover_fix_candidates.py`, `discover_build_candidates.py` - discovery logic.
 - `nightly-cleanup.sh` - worktree/log/claim retention cleanup.
 - `factory-tick.logrotate` - JSONL logrotate example.
-- `otel-collector.yaml` - optional remote shipper config for factory JSONL events.
