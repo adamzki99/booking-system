@@ -1361,9 +1361,9 @@ def _session_id_cli(argv):
         except OSError:
             return 1
     sid = session_id_from_stream(text)
-    if sid is None:
-        return 1
-    print(sid)
+    # A stream without a session ID is not an error: the caller emits an empty
+    # session_id field rather than failing the session.
+    print(sid or "")
     return 0
 
 

@@ -665,6 +665,23 @@ def test_session_id_cli(tmp_path):
     assert out == "ses_cli-1"
 
 
+def test_session_id_cli_without_session_id_is_empty_success(tmp_path):
+    p = tmp_path / "stream.jsonl"
+    p.write_text('{"type":"step_start"}\nnot json\n', encoding="utf-8")
+    import subprocess, sys
+    script = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "lib", "factory.py")
+    result = subprocess.run([sys.executable, script, "session-id", str(p)], capture_output=True, text=True)
+    assert result.returncode == 0
+    assert result.stdout.strip() == ""
+
+
+def test_tick_has_no_inline_session_id_parser():
+    tick = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "tick.sh")
+    with open(tick, encoding="utf-8") as f:
+        text = f.read()
+    assert "python3 -c 'import sys,json" not in text
+
+
 # ---------------------------------------------------------------------------
 # usage / tool parsing (fixture plus malformed stream)
 # ---------------------------------------------------------------------------
