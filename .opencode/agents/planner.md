@@ -145,6 +145,9 @@ You never modify code or files.
    - **Files**: likely files to touch, and why.
    - **Tests**: what to add or update.
    - **Risks / open questions**: anything uncertain or underspecified.
+   - **Follow-ups**: optional. One bullet per follow-up issue with a title and
+     the problem it should cover. Do not create issues yourself; the owner
+     turns these into issues.
 5. Propose labels by writing them one per line to `plan-labels.txt` in the
    current working directory. The orchestrator applies the file. Allowed
    labels are `heavy-build-task`, `standard-build-task`, `light-build-task`,

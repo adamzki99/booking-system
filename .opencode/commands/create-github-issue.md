@@ -30,25 +30,18 @@ body, or empty.
    where useful, as in the template.
 4. Write the final body to a temporary file (for example
    `/tmp/opencode/issue-body.md`).
-5. Validate it before creating anything:
-
-   ```sh
-   dev-ops/scripts/validate-issue-body.sh /tmp/opencode/issue-body.md
-   ```
-
-   If validation fails, fix the body and rerun the validator. Do not call
-   `gh issue create` until validation passes.
-6. Determine the title. If none was provided, derive a concise title from the
+5. Determine the title. If none was provided, derive a concise title from the
    Problem Statement.
-7. Create the issue using the validated body file:
+6. Create the issue through the validated wrapper (it runs the validator and
+   makes no `gh` call when the body is invalid):
 
    ```sh
-   gh issue create --title "<title>" --body-file /tmp/opencode/issue-body.md
+   dev-ops/scripts/create-issue.sh --title "<title>" --body-file /tmp/opencode/issue-body.md
    ```
 
    Do not apply labels here; the factory's planning agent categorizes issues
    after creation. Only add labels if the user explicitly requests them.
-8. Report the created issue URL and confirm that validation passed.
+7. Report the created issue URL and confirm that validation passed.
 
 ## Notes
 

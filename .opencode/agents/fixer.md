@@ -170,6 +170,9 @@ permissions:
   - { action: shell, resource: "git push * -d *", effect: deny }
   - { action: shell, resource: "git push * :*", effect: deny }
   # END shared hard denies. Role-specific rules may follow.
+  # Follow-up issues go through the validator wrapper, never gh directly.
+  - { action: shell, resource: "dev-ops/scripts/create-issue.sh*", effect: allow }
+  - { action: shell, resource: "gh issue create *", effect: deny }
   # The one force push allowed: --force-with-lease to the PR's own factory
   # branch. The main-branch denies above still apply, so it is re-checked.
   - { action: shell, resource: "git push --force-with-lease origin factory/*", effect: allow }
