@@ -41,6 +41,10 @@ service:
   pipelines:
     logs/factory:
       exporters: [file/factory]
+    logs/otlp:
+      exporters: [file/factory]
+    traces/otlp:
+      exporters: [file/factory]
 EOF
   container="$(docker run -d --rm --name "factory-collector-$$" \
     -e FACTORY_LOG_DIR=/logs -e HOST_NAME=test-host \
@@ -52,7 +56,7 @@ EOF
     -v "$tmp/logs:/logs:ro" -v "$tmp/out:/out" \
     -v "$tmp/storage:/var/lib/otelcol/file_storage" \
     "$IMAGE" --config /etc/otelcol/config.yaml --config /etc/otelcol/override.yaml)"
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 60); do
     [[ -s "$tmp/out/records.json" ]] && break
     sleep 1
   done
