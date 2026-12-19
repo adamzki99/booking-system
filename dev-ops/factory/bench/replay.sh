@@ -58,7 +58,7 @@ while IFS=$'\x1f' read -r issue base solution tier area tests; do
   [[ -n "$issue" ]] || continue
   # A shallow CI checkout may not contain the historical commits.
   for commit in "$base" "$solution"; do
-    if ! git -C "$ROOT" cat-file -e "${commit}^{commit}" 2>/dev/null; then
+    if ! git -C "$ROOT" cat-file -e "${commit}^{tree}" 2>/dev/null; then
       git -C "$ROOT" fetch -q origin "$commit" \
         || { echo "cannot fetch benchmark commit $commit" >&2; exit 1; }
     fi
