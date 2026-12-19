@@ -173,6 +173,12 @@ jobs:
           bash dev-ops/scripts/check-opencode-permissions.sh
           bash dev-ops/scripts/check-skill-integrity.sh
 
+      - name: Install factory Python dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/factory-venv"
+          "$RUNNER_TEMP/factory-venv/bin/pip" install -r dev-ops/factory/requirements.txt pytest
+          echo "$RUNNER_TEMP/factory-venv/bin" >> "$GITHUB_PATH"
+
       - name: Factory validation
         run: bash dev-ops/factory/validate.sh
 
@@ -188,10 +194,13 @@ jobs:
           done
 
       - name: Shellcheck changed shell scripts
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            range="origin/${{ github.base_ref }}...HEAD"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            range="origin/${BASE_REF}...HEAD"
           else
             range="HEAD^..HEAD"
           fi
