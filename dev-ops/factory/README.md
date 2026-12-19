@@ -234,6 +234,17 @@ created. The system owner steers the project by interacting with issues only.
   matches `FACTORY_LOGIN`; an
   unset `FACTORY_LOGIN` trusts no plan marker. Login comparisons treat the REST
   `[bot]` suffix and the GraphQL bare slug as the same identity.
+- **Main health gates new builds.** A failed push run on `main`, a failed QA
+  deploy or a failed e2e signal pauses new build sessions, emits `main_broken`,
+  and keeps one `factory-main-broken` issue updated (created on the first
+  failure, commented on afterwards). The QA/e2e results can be supplied as
+  JSON through `FACTORY_MAIN_HEALTH_SIGNAL`
+  (`{"qa_deploy":"failure","e2e":"success"}`). A green main emits
+  `main_healthy` and resumes builds.
+- **Lessons are recorded.** After a failed session, `tick.sh` appends one entry
+  (issue, failure class, at most 20 lines of output) to
+  `dev-ops/factory/LESSONS.md`. Builders read it; only the orchestrator writes
+  it.
 - **Owner-approved gate is respected.** Only the repository owner applies
   `owner approved`; build selection requires it and verifies from the issue
   timeline that the latest `labeled` event for it was by the owner, not the

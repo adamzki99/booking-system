@@ -180,6 +180,9 @@ lifecycle for an already-open PR; do not duplicate its logic - hand off to it
 when appropriate.
 
 ## Core principles
+- Read `dev-ops/factory/LESSONS.md` before starting: it records past factory
+  failures (issue, failure class, CI excerpt). Do not edit it; only the
+  orchestrator writes it.
 - Never modify the user's existing working directory or unrelated changes.
 - All implementation work happens in an isolated, per-issue Git worktree.
 - Never disable, skip, or delete tests; never weaken quality gates or CI config.

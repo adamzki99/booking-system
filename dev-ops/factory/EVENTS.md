@@ -140,7 +140,7 @@ Kept with their current names, now typed: `tick_start`, `tick_end`,
 `fix_selected`, `build_selected`, `plan_selected`, `container_mode`,
 `sandbox_unavailable`,
 `git_fetch_failed`, `dirty_worktree_skipped_reset`, `factory.queue`,
-`reconcile_failed`.
+`reconcile_failed`, `main_broken`, `main_healthy`, `build_paused`.
 
 Guardrail attestation events carry `approved_ref` and `manifest_path`.
 `guardrail_ok` is emitted when `origin/main` matches the approved manifest.
