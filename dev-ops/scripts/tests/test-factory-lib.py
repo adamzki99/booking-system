@@ -1146,3 +1146,44 @@ def test_validate_model_ids_cli_fails_and_names_the_missing_id(tmp_path):
     )
     assert result.returncode != 0
     assert "m/missing" in result.stdout
+
+
+def test_session_usage_from_fixture():
+    path = _fixture("opencode-stream-v2.3.2.jsonl")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    usage = factory.session_usage(text)
+    summary = factory.parse_opencode_stream(text)
+    assert usage["session_id"] == summary["session_id"]
+    assert usage["input_tokens"] == summary["input_tokens"]
+    assert usage["output_tokens"] == summary["output_tokens"]
+    assert usage["reasoning_tokens"] == summary["reasoning_tokens"]
+    assert usage["cost_usd"] == summary.get("cost_usd", 0.0)
+    assert usage["tool_counts"] == {"glob": 1}
+    assert usage["tool_calls"] == 1
+    assert usage["tokens_in"] == usage["input_tokens"]
+    assert usage["tokens_out"] == usage["output_tokens"] + usage["reasoning_tokens"]
+    assert usage["cost"] == usage["cost_usd"]
+
+
+def test_session_usage_counts_skills():
+    text = (
+        '{"type":"tool","part":{"tool":"skill","state":{"status":"completed","input":{"name":"tdd"}}}}\n'
+        '{"type":"tool","part":{"tool":"skill","state":{"status":"completed","input":{"name":"tdd"}}}}\n'
+        '{"type":"tool","part":{"tool":"read","state":{"status":"completed"}}}\n'
+    )
+    usage = factory.session_usage(text)
+    assert usage["skills_loaded"] == ["tdd"]
+    assert usage["tool_counts"] == {"skill": 2, "read": 1}
+    assert usage["tool_calls"] == 3
+
+
+def test_session_usage_cli(tmp_path):
+    import subprocess, sys
+    path = tmp_path / "stream.jsonl"
+    path.write_text('{"type":"step_finish","part":{"tokens":{"input":10,"output":2},"cost":0.5}}\n', encoding="utf-8")
+    script = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "lib", "factory.py")
+    out = subprocess.check_output([sys.executable, script, "session-usage", str(path)], text=True)
+    usage = __import__("json").loads(out)
+    assert usage["tokens_in"] == 10
+    assert usage["cost"] == 0.5
