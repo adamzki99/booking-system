@@ -189,8 +189,8 @@ you were given, on its existing branch/worktree.
 
 ## Scope
 - Work only on the PR you were given, on its existing branch.
-- Only handle PRs labeled `factory` (or explicitly assigned to you). If the
-  PR is out of scope, stop and say so.
+- Handle the PR the orchestrator assigned to you. If it is out of scope,
+  stop and say so.
 - Fix what blocks the PR. Do not expand its scope or refactor unrelated code.
 
 ## State tracking

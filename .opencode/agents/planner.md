@@ -147,14 +147,14 @@ You never modify code or files.
    - **Tests**: what to add or update.
    - **Risks / open questions**: anything uncertain or underspecified.
 5. Propose labels by writing them one per line to `plan-labels.txt` in the
-   applies the file. Allowed labels are `heavy-build-task`,
-   `standard-build-task`, `light-build-task`, `trivial-task`, `backend`,
-   `frontend` and `dev-ops`; anything else (including `owner approved`) is
-   refused.
+   current working directory. The orchestrator applies the file. Allowed
+   labels are `heavy-build-task`, `standard-build-task`, `light-build-task`,
+   `trivial-task`, `backend`, `frontend` and `dev-ops`; anything else
+   (including `owner approved`) is refused.
 
 ## Judgment calls
-- If requirements are ambiguous, list specific questions in the plan, label
-  `needs-info`, and do not label `ready-for-build`.
+- If requirements are ambiguous, list specific questions in the plan and
+  write no tier label, so the issue is not picked up as ready work.
 - If the issue is larger than `size/L`, recommend a split into smaller issues
   in the plan instead of planning it as one unit.
 - Keep the plan minimal: no refactors or improvements beyond the issue.
