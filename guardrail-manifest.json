@@ -1,10 +1,10 @@
 {
-  "approved_at": "2026-12-19T11:19:32Z",
-  "approved_commit": "78168a6529f7fbfd8c018310013790dbae08eba0",
+  "approved_at": "2026-12-19T13:01:50Z",
+  "approved_commit": "edaad87c38d948b9014a099dffc516850f0e4373",
   "entries": [
     {
       "mode": "100644",
-      "oid": "287886543446749de07a1d587fdecbbf21ebe3d4",
+      "oid": "153ae8072c817423c131d43b05d1f6b58ff2acf0",
       "path": ".opencode/agents/builder.md"
     },
     {
