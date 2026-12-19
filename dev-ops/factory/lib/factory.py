@@ -412,9 +412,9 @@ def filter_plan_labels(labels, allowlist=PLAN_LABEL_ALLOWLIST):
 
 
 ROLE_SKILLS = {
-    "plan": ["domain-modeling", "investigate-first"],
-    "build": ["implement", "surgical-patch", "verify-and-stop"],
-    "fix": ["diagnosing-bugs", "surgical-patch", "verify-and-stop"],
+    "plan": ["domain-modeling", "investigate-first", "factory-code-review"],
+    "build": ["factory-tdd", "factory-pr", "surgical-patch", "verify-and-stop"],
+    "fix": ["factory-diagnosing-bugs", "surgical-patch", "verify-and-stop"],
 }
 AREA_SKILLS = {
     "backend": "tdd",

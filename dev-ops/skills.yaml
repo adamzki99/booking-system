@@ -104,3 +104,15 @@ skills:
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/verify-and-stop
     ref: 41d4d9afb04a62a4ced3285326998b44895493b1
+
+  - id: factory-tdd
+    local_path: dev-ops/skills/factory-tdd
+
+  - id: factory-code-review
+    local_path: dev-ops/skills/factory-code-review
+
+  - id: factory-pr
+    local_path: dev-ops/skills/factory-pr
+
+  - id: factory-diagnosing-bugs
+    local_path: dev-ops/skills/factory-diagnosing-bugs

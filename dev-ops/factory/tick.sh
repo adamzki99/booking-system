@@ -1172,6 +1172,9 @@ Parameters:
 
 You do not merge: the orchestrator decides after this session.
 Mark the PR ready with gh pr ready once every required check passes.
+No human is available. Where a skill says to ask the user, follow the
+factory default in this prompt. If no default exists, post the question as an
+issue comment, apply needs-info, and stop.
 Report the PR number, head SHA and final check status.
 EOF
 }
@@ -1193,6 +1196,9 @@ Failing CI log excerpt (at most the last 200 lines):
 $5
 
 Do not merge: the orchestrator decides after this session.
+No human is available. Where a skill says to ask the user, follow the
+factory default in this prompt. If no default exists, post the question as an
+issue comment, apply needs-info, and stop.
 EOF
 }
 
