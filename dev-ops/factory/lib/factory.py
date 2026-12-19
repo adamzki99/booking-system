@@ -417,7 +417,7 @@ ROLE_SKILLS = {
     "fix": ["factory-diagnosing-bugs", "surgical-patch", "verify-and-stop"],
 }
 AREA_SKILLS = {
-    "backend": "tdd",
+    "backend": "es-feature",
     "frontend": "frontend-design",
     "dev-ops": "lean-build",
 }
