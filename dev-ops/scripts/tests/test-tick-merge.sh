@@ -72,7 +72,9 @@ elif [[ "$1 $2" == "pr list" ]]; then
     printf '[]\n'
   fi
 elif [[ "$1 $2" == "pr view" ]]; then
-  printf '{"state":"OPEN","headRefOid":"%s","isCrossRepository":false,"headRepositoryOwner":{"login":"owner"}}\n' "$PR_HEAD_SHA"
+  files_json=""
+  if [[ -n "${PR_FILE:-}" ]]; then files_json="{\"path\":\"$PR_FILE\"}"; fi
+  printf '{"state":"OPEN","headRefOid":"%s","isCrossRepository":false,"headRepositoryOwner":{"login":"owner"},"labels":[],"files":[%s]}\n' "$PR_HEAD_SHA" "$files_json"
 elif [[ "$1 $2" == "pr merge" ]]; then
   if [[ -e "$MERGE_FAIL_FILE" ]]; then printf 'merge refused\n' >&2; exit 1; fi
 elif [[ "$1 $2" == "pr edit" || "$1 $2" == "label create" || "$1 $2" == "issue comment" ]]; then
@@ -153,6 +155,7 @@ run_case() { # $1 name, $2 mode (primary|fallback)
     PR_READY_FILE="$dir/pr-ready" \
     MERGE_FAIL_FILE="$dir/merge-fail" \
     PR_HEAD_SHA="sha100" \
+    PR_FILE="${PR_FILE:-}" \
     OPENCODE_COUNT="$dir/opencode-count" \
     OPENCODE_MODE="$mode" \
     FACTORY_WORKTREE="$worktree" \
@@ -197,6 +200,13 @@ grep -Fq 'pr edit 100 --add-label needs-owner-review' "$gh_log" \
   && pass "fallback work gets the needs-owner-review label" || { fail "owner-review label missing"; cat "$gh_log" >&2; }
 grep -Fq 'label create needs-owner-review' "$gh_log" \
   && pass "needs-owner-review label ensured" || fail "label creation missing"
+
+# Sensitive factory paths are labeled for the owner and never auto-merged.
+PR_FILE="dev-ops/factory/tick.sh" run_case ownerreview primary
+grep -Fq 'pr edit 100 --add-label needs-owner-review' "$gh_log" \
+  && pass "sensitive path gets needs-owner-review" || { fail "owner-review label missing"; cat "$gh_log" >&2; }
+grep -Fq 'pr merge' "$gh_log" \
+  && fail "sensitive path must not be auto-merged" || pass "sensitive path is not auto-merged"
 
 echo "PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]]

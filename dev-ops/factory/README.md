@@ -234,6 +234,16 @@ created. The system owner steers the project by interacting with issues only.
   matches `FACTORY_LOGIN`; an
   unset `FACTORY_LOGIN` trusts no plan marker. Login comparisons treat the REST
   `[bot]` suffix and the GraphQL bare slug as the same identity.
+- **Independent review and owner review.** `models.yaml` records a
+  `family` per model and a `review-task` reviewer. `factory.py review-model`
+  refuses a review when the reviewer and builder share a family. With
+  `FACTORY_REVIEW_ENABLED=1`, a green factory PR runs the reviewer before
+  auto-merge; its verdict is posted as a GitHub review and a
+  `factory:review:<sha>` marker, so a new push triggers a new review. PRs
+  labeled `heavy-build-task` or touching `auth`, `eventstore` or
+  `dev-ops/factory` get `needs-owner-review` and are never merged by the
+  factory. The review stage is off by default until the reviewer has its own
+  GitHub identity (it cannot approve its own PR).
 - **Main health gates new builds.** A failed push run on `main`, a failed QA
   deploy or a failed e2e signal pauses new build sessions, emits `main_broken`,
   and keeps one `factory-main-broken` issue updated (created on the first

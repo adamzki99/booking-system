@@ -1036,3 +1036,56 @@ def test_approval_actor_allowed_single_identity_still_accepts_owner():
     # account; third-party approvals are still rejected.
     assert factory.approval_actor_allowed("owner", "owner", "owner") is True
     assert factory.approval_actor_allowed("outsider", "owner", "owner") is False
+
+
+def test_can_review_requires_a_different_model_family():
+    entries = {
+        "light-build-task": {"model": "m/haiku", "family": "anthropic"},
+        "heavy-build-task": {"model": "m/kimi", "family": "kimi"},
+        "review-task": {"model": "m/reviewer", "family": "kimi"},
+        "default": {"model": "m/default", "family": "deepseek"},
+    }
+    allowed, reason, reviewer = factory.can_review(entries, "m/haiku")
+    assert allowed is True
+    assert reason == ""
+    assert reviewer == "m/reviewer"
+    allowed, reason, _ = factory.can_review(entries, "m/kimi")
+    assert allowed is False
+    assert reason == "same-family:kimi"
+    allowed, reason, _ = factory.can_review({"default": {"model": "m/x"}}, "m/x")
+    assert allowed is False
+    assert reason == "no-review-model"
+
+
+def test_model_family_matches_primary_and_backup():
+    entries = {"review-task": {"model": "m/a", "backup_model": "m/b", "family": "fam"}}
+    assert factory.model_family(entries, "m/a") == "fam"
+    assert factory.model_family(entries, "m/b") == "fam"
+    assert factory.model_family(entries, "m/unknown") == ""
+
+
+def test_owner_review_required_for_heavy_and_sensitive_paths():
+    assert factory.owner_review_required(["heavy-build-task"], []) == "heavy-build-task"
+    assert factory.owner_review_required([], ["product/backend/internal/auth/token.go"])
+    assert factory.owner_review_required([], ["product/backend/internal/eventstore/store.go"])
+    assert factory.owner_review_required([], ["dev-ops/factory/tick.sh"])
+    assert factory.owner_review_required([], ["product/frontend-solid/src/App.tsx"]) == ""
+    assert factory.owner_review_required(["light-build-task"], []) == ""
+
+
+def test_review_marker_is_keyed_by_sha_and_verdict_gate():
+    assert factory.review_marker("abc") == "factory:review:abc"
+    assert factory.review_marker("abc") != factory.review_marker("def")
+    assert factory.review_allows_merge("APPROVE") is True
+    assert factory.review_allows_merge(" approve ") is True
+    assert factory.review_allows_merge("REQUEST_CHANGES") is False
+    assert factory.review_allows_merge("") is False
+
+
+def test_models_config_accepts_family():
+    import yaml
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "models.yaml")
+    with open(path, encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+    assert factory.validate_models(config) is True
+    assert config["labels"]["review-task"]["family"]
