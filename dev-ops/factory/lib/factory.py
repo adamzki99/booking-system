@@ -1420,6 +1420,37 @@ def parse_tool_calls(text):
     return calls
 
 
+def session_usage(text):
+    """Return token, cost, tool and skill usage for an opencode stream."""
+    summary = parse_opencode_stream(text)
+    tool_counts = {}
+    skills = []
+    for call in parse_tool_calls(text):
+        tool = str(call.get("tool") or "unknown")
+        tool_counts[tool] = tool_counts.get(tool, 0) + 1
+        skill = call.get("skill_name")
+        if tool == "skill" and skill and skill not in skills:
+            skills.append(skill)
+    usage = {
+        "session_id": summary.get("session_id"),
+        "steps": summary.get("steps", 0),
+        "input_tokens": summary.get("input_tokens", 0),
+        "output_tokens": summary.get("output_tokens", 0),
+        "reasoning_tokens": summary.get("reasoning_tokens", 0),
+        "cache_read_tokens": summary.get("cache_read_tokens", 0),
+        "cache_write_tokens": summary.get("cache_write_tokens", 0),
+        "cost_usd": summary.get("cost_usd", 0.0),
+        "tool_calls": sum(tool_counts.values()),
+        "tool_counts": tool_counts,
+        "skills_loaded": skills,
+    }
+    # Short aliases used by dashboards and the shipped event schema.
+    usage["tokens_in"] = usage["input_tokens"]
+    usage["tokens_out"] = usage["output_tokens"] + usage["reasoning_tokens"]
+    usage["cost"] = usage["cost_usd"]
+    return usage
+
+
 def new_trace_id():
     """Return a 32-hex-char W3C trace id."""
     return uuid.uuid4().hex
@@ -1559,7 +1590,7 @@ def main(argv):
             "classify-gh|classify-git|should-retry|is-usage-filled|"
             "model-for-labels|claim-acquire|claim-release|emit|session-id|stream-error|"
             "classify-failure|error-fingerprint|trace-id|parse-tool-calls|export-trace|"
-            "trusted-logins|filter-plan-labels|review-model|role-skills|validate-model-ids|tier-floor|model-for-fix|tail-lines|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
+            "trusted-logins|filter-plan-labels|review-model|role-skills|session-usage|validate-model-ids|tier-floor|model-for-fix|tail-lines|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
             file=sys.stderr,
         )
         return 2
@@ -1601,6 +1632,19 @@ def main(argv):
         allowed, reason, reviewer = can_review(entries, argv[3] if len(argv) > 3 else "")
         print(("allowed" if allowed else "refused") + "\t" + reviewer + "\t" + reason)
         return 0 if allowed else 1
+    if cmd == "session-usage":
+        path = argv[2] if len(argv) > 2 else "-"
+        if path == "-":
+            text = sys.stdin.read()
+        else:
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    text = f.read()
+            except OSError as e:
+                print(f"cannot read session log: {e}", file=sys.stderr)
+                return 1
+        print(json.dumps(session_usage(text), sort_keys=True))
+        return 0
     if cmd == "role-skills":
         role = argv[2] if len(argv) > 2 else ""
         print(" ".join(skills_for_role(role, argv[3:])))

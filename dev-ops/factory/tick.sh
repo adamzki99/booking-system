@@ -60,7 +60,7 @@ FACTORY_GH_RETRIES="${FACTORY_GH_RETRIES:-3}"
 FACTORY_SESSION_TIMEOUT="${FACTORY_SESSION_TIMEOUT:-3600}"
 FACTORY_ATTEMPT_BUDGET="${FACTORY_ATTEMPT_BUDGET:-3}"
 FACTORY_SESSION_LOG_DIR="${FACTORY_SESSION_LOG_DIR:-/tmp/opencode}"
-FACTORY_LOG_SESSION_OUTPUT="${FACTORY_LOG_SESSION_OUTPUT:-tail}"
+FACTORY_LOG_SESSION_OUTPUT="${FACTORY_LOG_SESSION_OUTPUT:-metadata}"
 FACTORY_PRESERVE_SESSION_LOGS="${FACTORY_PRESERVE_SESSION_LOGS:-on-failure}" # always|on-failure|never
 FACTORY_ID="${FACTORY_ID:-factory-1}"
 FACTORY_METRICS_DIR="${FACTORY_METRICS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/factory/metrics}"
@@ -152,9 +152,22 @@ export_run_trace_event() {
 
 emit_event() {
   local event="${1:-}"; shift || true
+  # Add the short aliases used by shipped dashboards next to the canonical
+  # fields, without changing what the callers pass.
+  local kv
+  local -a mapped=()
+  for kv in "$@"; do
+    mapped+=("$kv")
+    case "$kv" in
+      input_tokens=*) mapped+=("tokens_in=${kv#*=}") ;;
+      output_tokens=*) mapped+=("tokens_out=${kv#*=}") ;;
+      cost_usd=*) mapped+=("cost=${kv#*=}") ;;
+      pr_number=*) mapped+=("pr=${kv#*=}") ;;
+    esac
+  done
   if ! python3 "$SCRIPT_DIR/lib/factory.py" emit \
        "$event" "$FACTORY_LOG_FILE" "$TICK_ID" "$DRY_RUN" "$ON_USAGE_FILLED" \
-       "$FACTORY_ENV" "$HOSTNAME_VAL" "$FACTORY_ID" "$FACTORY_REPO" "$@" 2>/dev/null; then
+       "$FACTORY_ENV" "$HOSTNAME_VAL" "$FACTORY_ID" "$FACTORY_REPO" "${mapped[@]}" 2>/dev/null; then
     TELEMETRY_ERRORS=$((TELEMETRY_ERRORS + 1))
     printf '[factory-tick] WARNING: failed to emit telemetry event %s\n' "$event" >&2
   fi
