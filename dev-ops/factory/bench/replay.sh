@@ -132,7 +132,7 @@ PY
 
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$issue" "$base" "$hidden_pass" "$tier" "$check_pass" "$diff_lines" "$arch_violations" "$tokens" "$wall_ms" >> "$RESULTS"
-  echo "replayed #$issue ($tier): hidden=$hidden_pass check=$check_pass diff=$diff_lines arch=$arch_violations tokens=$tokens wall_ms=$wall_ms"
+  echo "replayed #$issue ($tier/$area): hidden=$hidden_pass check=$check_pass diff=$diff_lines arch=$arch_violations tokens=$tokens wall_ms=$wall_ms"
   runs=$((runs + 1))
 done <<< "$entries"
 
