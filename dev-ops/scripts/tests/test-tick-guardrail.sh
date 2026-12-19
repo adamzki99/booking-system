@@ -17,17 +17,23 @@ fail() { echo "FAIL: $*" >&2; FAIL=$((FAIL+1)); }
 pass() { PASS=$((PASS+1)); }
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trap 'if [[ ${KEEP_TMP:-0} == 1 ]]; then echo "kept $tmp"; else rm -rf "$tmp"; fi' EXIT
 git_bin="$(command -v git)"
 
 # Stubs: record every invocation so the test can prove no session started.
-stubs="$tmp/bin"; mkdir -p "$stubs"
+stubs="$tmp/bin"; mkdir -p "$stubs" "$tmp/home/.opencode/bin"
 gh_log="$tmp/gh.log"; opencode_log="$tmp/opencode.log"
 : > "$gh_log"; : > "$opencode_log"
 cat > "$stubs/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG"
 case " $* " in
+  *" api "*"issues?"*) printf '[[{"number":1,"created_at":"2026-01-01T00:00:00Z","author":{"login":"owner"},"labels":[],"body":"## Acceptance Criteria\\n- [ ] Works\\n"}]]\n' ;;
+  *" issue view "*" --json comments "*)
+    if [[ "$*" == *"--jq"* ]]; then printf 'false\n'; else printf '{"comments":[]}\n'; fi ;;
+  *" issue view "*" --json labels "*) : ;;
+  *" issue view "*" --json body "*) printf '## Acceptance Criteria\n- [ ] Works\n' ;;
+  *" issue view "*) printf '{"body":"## Acceptance Criteria\\n- [ ] Works\\n","comments":[]}\n' ;;
   *" issue list "*) printf '[]\n' ;;
   *" pr list "*)    printf '[]\n' ;;
   *)                printf '[]\n' ;;
@@ -53,7 +59,8 @@ setup_origin() {
   "$git_bin" init -q "$seed"
   "$git_bin" -C "$seed" config user.email "guardrail-test@example.invalid"
   "$git_bin" -C "$seed" config user.name "guardrail-test"
-  mkdir -p "$seed/.opencode/agents" "$seed/.opencode/commands" "$seed/.opencode/skills/demo"
+  mkdir -p "$seed/.opencode/agents" "$seed/.opencode/commands" "$seed/.opencode/skills/demo" "$seed/dev-ops/scripts"
+  cp "$ROOT/dev-ops/scripts/check-acceptance-criteria.sh" "$seed/dev-ops/scripts/"
   printf '# builder\n' > "$seed/.opencode/agents/builder.md"
   printf '# lint\n' > "$seed/.opencode/commands/lint.md"
   printf '# skill\n' > "$seed/.opencode/skills/demo/SKILL.md"
@@ -84,14 +91,20 @@ setup_origin() {
 run_tick() {
   local origin="$1" worktree="$2" log="$3"
   : > "$log"; : > "$gh_log"; : > "$opencode_log"
+  rm -rf "$tmp/claims" "$tmp/sessions"
   "$git_bin" clone -q "$origin" "$worktree"
   set +e
+  HOME="$tmp/home" \
   PATH="$stubs:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     FACTORY_WORKTREE="$worktree" \
+    FACTORY_CONTAINER_MODE=0 \
     FACTORY_LOG_FILE="$log" \
     GH_LOG="$gh_log" OPENCODE_LOG="$opencode_log" \
-    bash "$TICK" >/dev/null 2>&1
+    FACTORY_TRUSTED_LOGINS="owner" \
+    FACTORY_CLAIM_DIR="$tmp/claims" \
+    FACTORY_SESSION_LOG_DIR="$tmp/sessions" \
+    bash "$TICK" >"$log.out" 2>&1
   RC=$?
   set -e
 }
@@ -114,7 +127,7 @@ with open(path) as f:
 raise SystemExit(1)
 PY
 }
-session_started() { grep -q " run " "$1"; }
+session_started() { grep -qE '(^| )run( |$)' "$1"; }
 
 # A: drift from approved manifest emits guardrail_drift, exits non-zero, no session.
 setup_origin "$tmp/origin-drift.git" "$tmp/seed-drift" 1 1
@@ -152,6 +165,44 @@ run_tick "$tmp/origin-nomanifest.git" "$tmp/wt-nomanifest" "$tmp/events-nomanife
 [[ "$RC" -ne 0 ]] && pass || fail "no-manifest: expected non-zero exit, got $RC"
 event_has "$tmp/events-nomanifest.jsonl" guardrail_drift reason manifest_missing && pass || fail "no-manifest: expected reason=manifest_missing"
 if session_started "$opencode_log"; then fail "no-manifest: a session was started"; else pass; fi
+
+# D: the factory-config tag is the single factory version. Agent config moving
+# ahead of the tag is drift; moving the tag to the reviewed commit allows a
+# session again.
+setup_origin "$tmp/origin-config.git" "$tmp/seed-config" 1 0
+"$git_bin" -C "$tmp/seed-config" tag factory-config
+"$git_bin" -C "$tmp/seed-config" push -q origin refs/tags/factory-config
+printf '# builder changed\n' > "$tmp/seed-config/.opencode/agents/builder.md"
+"$git_bin" -C "$tmp/seed-config" commit -qam "change builder config"
+"$git_bin" -C "$tmp/seed-config" push -q origin main
+"$git_bin" -C "$tmp/seed-config" checkout -q factory-guardrail-approved
+python3 "$FACTORY_PY" guardrail-manifest "$tmp/seed-config" main > "$tmp/seed-config/guardrail-manifest.json"
+"$git_bin" -C "$tmp/seed-config" commit -qam "approve new guardrail manifest"
+"$git_bin" -C "$tmp/seed-config" push -q origin factory-guardrail-approved
+"$git_bin" -C "$tmp/seed-config" checkout -q main
+
+run_tick "$tmp/origin-config.git" "$tmp/wt-config-stale" "$tmp/events-config-stale.jsonl"
+[[ "$RC" -ne 0 ]] && pass || fail "factory-config stale: expected non-zero exit, got $RC"
+event_has "$tmp/events-config-stale.jsonl" guardrail_drift reason factory_config_drift \
+  && pass || fail "factory-config stale: expected reason=factory_config_drift"
+if session_started "$opencode_log"; then fail "factory-config stale: a session was started"; else pass; fi
+
+"$git_bin" -C "$tmp/seed-config" tag -f factory-config main
+"$git_bin" -C "$tmp/seed-config" push -q -f origin refs/tags/factory-config
+run_tick "$tmp/origin-config.git" "$tmp/wt-config-ok" "$tmp/events-config-ok.jsonl"
+[[ "$RC" -eq 0 ]] && pass || fail "factory-config moved: expected zero exit, got $RC"
+has_event "$tmp/events-config-ok.jsonl" factory_config_ok && pass || fail "factory-config moved: factory_config_ok event missing"
+if session_started "$opencode_log"; then pass; else fail "factory-config moved: no session started"; fi
+if python3 - "$tmp/events-config-ok.jsonl" <<'HASHPY'
+import json, sys
+with open(sys.argv[1]) as f:
+    events = [json.loads(line) for line in f if line.strip()]
+assert events, "no events"
+assert all(e.get("factory_sha") for e in events), "missing factory_sha"
+expected = events[0]["factory_sha"]
+assert all(e["factory_sha"] == expected for e in events), "inconsistent factory_sha"
+HASHPY
+then pass; else fail "factory-config moved: events missing factory_sha"; fi
 
 echo "PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]]

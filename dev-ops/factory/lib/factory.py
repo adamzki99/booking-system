@@ -289,6 +289,7 @@ def make_event(event, tick_id, dry_run, on_usage_filled, env, host,
     obj["dry_run"] = bool(dry_run)
     obj["on_usage_filled"] = on_usage_filled
     obj["event"] = event
+    obj["factory_sha"] = fields.pop("factory_sha", None) or os.environ.get("FACTORY_SHA", "")
     if repo:
         obj["repo"] = repo
     for k, v in fields.items():

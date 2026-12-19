@@ -421,7 +421,6 @@ EOF
 
 # Do not overlap ticks: a slow session must not pile up followers.
 exec 9>"$(git rev-parse --git-dir)/factory-tick.lock"
-emit_event tick_start opencode_version="$(opencode --version 2>/dev/null || echo unknown)"
 if ! flock -n 9; then
   log "previous tick still running; exiting"
   TICK_LOCK_SKIPPED=1
@@ -1838,6 +1837,43 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
 # mismatched.
 FACTORY_GUARDRAIL_APPROVED_BRANCH="${FACTORY_GUARDRAIL_APPROVED_BRANCH:-factory-guardrail-approved}"
 FACTORY_GUARDRAIL_MANIFEST_PATH="${FACTORY_GUARDRAIL_MANIFEST_PATH:-guardrail-manifest.json}"
+
+# Single factory version: the orchestrator and the agent configuration come
+# from one owner-moved ref (a tag), and sessions are refused when the agent
+# configuration on origin/main has moved ahead of that ref.
+FACTORY_CONFIG_REF="${FACTORY_CONFIG_REF:-factory-config}"
+FACTORY_SHA=""
+FACTORY_CONFIG_PATHS=(.opencode/agents opencode.jsonc AGENTS.md)
+
+resolve_factory_config() {
+  local main_sha config_sha drift
+  main_sha="$(git rev-parse origin/main)"
+  # Fetch into a private ref so an unpublished local tag in a clone cannot
+  # masquerade as the owner-moved configuration.
+  if git fetch --quiet origin "+refs/tags/${FACTORY_CONFIG_REF}:refs/factory-config/${FACTORY_CONFIG_REF}" 2>/dev/null \
+      && config_sha="$(git rev-parse --verify "refs/factory-config/${FACTORY_CONFIG_REF}^{commit}" 2>/dev/null)" \
+      && [[ -n "$config_sha" ]]; then
+    :
+  else
+    config_sha="$main_sha"
+    log "factory config ref '$FACTORY_CONFIG_REF' is missing; using origin/main (create/move the tag to pin the factory version)"
+    FACTORY_SHA="$config_sha"
+    export FACTORY_SHA
+    emit_event factory_config_missing config_ref="$FACTORY_CONFIG_REF" fallback_sha="$main_sha"
+  fi
+  FACTORY_SHA="$config_sha"
+  export FACTORY_SHA
+}
+
+check_factory_config_drift() {
+  local drift
+  drift="$(git diff --name-only "$FACTORY_SHA" origin/main -- "${FACTORY_CONFIG_PATHS[@]}" 2>/dev/null || true)"
+  if [[ -n "$drift" ]]; then
+    emit_event guardrail_drift reason="factory_config_drift" config_ref="$FACTORY_CONFIG_REF" factory_sha="$FACTORY_SHA" detail="$(printf '%s' "$drift" | paste -sd, -)"
+    die "agent configuration on origin/main differs from '$FACTORY_CONFIG_REF' ($FACTORY_SHA); move the tag after review"
+  fi
+  emit_event factory_config_ok config_ref="$FACTORY_CONFIG_REF" factory_sha="$FACTORY_SHA"
+}
 check_guardrail_drift() {
   local approved_ref="origin/${FACTORY_GUARDRAIL_APPROVED_BRANCH}"
   local manifest_tmp reason detail verify_out verify_rc
@@ -1909,7 +1945,10 @@ fi
 cd "$FACTORY_WORKTREE"
 
 # Fail before discovery or any session if guardrail files drifted from the
-# owner-moved configuration tag (issue #164).
+# owner-moved configuration tag (issues #164 and #190).
+resolve_factory_config
+emit_event tick_start opencode_version="$(opencode --version 2>/dev/null || echo unknown)"
+check_factory_config_drift
 check_guardrail_drift
 
 plan_candidates=()
