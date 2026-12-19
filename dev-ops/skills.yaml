@@ -116,3 +116,15 @@ skills:
 
   - id: factory-diagnosing-bugs
     local_path: dev-ops/skills/factory-diagnosing-bugs
+
+  - id: es-feature
+    local_path: dev-ops/skills/es-feature
+
+  - id: db-migration
+    local_path: dev-ops/skills/db-migration
+
+  - id: sidecar-rule
+    local_path: dev-ops/skills/sidecar-rule
+
+  - id: notification
+    local_path: dev-ops/skills/notification

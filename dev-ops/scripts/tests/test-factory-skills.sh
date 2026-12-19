@@ -27,6 +27,11 @@ check_role() { # $1 role, rest areas
 }
 
 check_role plan
+if [[ " $(python3 "$FACTORY_PY" role-skills build backend) " == *" es-feature "* ]]; then
+  pass "backend build names es-feature"
+else
+  fail "backend build does not name es-feature"
+fi
 check_role build backend
 check_role build frontend dev-ops
 check_role fix
@@ -48,6 +53,29 @@ lines="$(python3 "$FACTORY_PY" tail-lines 200 < /tmp/factory-skills-5000.txt | a
 rm -f /tmp/factory-skills-5000.txt
 [[ "$lines" -eq 200 ]] && pass "a 5000-line log is truncated to 200 lines" || fail "expected 200 lines, got $lines"
 grep -q 'tail-lines 200' "$TICK" && pass "fix sessions use the bounded excerpt" || fail "fix sessions do not bound the CI log"
+
+missing_paths="$(python3 - "$ROOT" <<'PATHS'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+missing = []
+backend_skills = {"es-feature", "db-migration", "sidecar-rule", "notification"}
+for skill in sorted((root / "dev-ops" / "skills").glob("*/SKILL.md")):
+    if skill.parent.name not in backend_skills:
+        continue
+    for token in re.findall(r"`([^`]+)`", skill.read_text(encoding="utf-8")):
+        token = token.strip().rstrip(".,;:")
+        if not token.startswith(("product/", "projects/", "dev-ops/")):
+            continue
+        if not (root / token).exists():
+            missing.append(f"{skill.parent.name}: {token}")
+print("\n".join(missing))
+PATHS
+)"
+if [[ -z "$missing_paths" ]]; then
+  pass "every repository path referenced by a skill exists"
+else
+  fail "skills reference missing paths: $missing_paths"
+fi
 
 echo "PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]]
