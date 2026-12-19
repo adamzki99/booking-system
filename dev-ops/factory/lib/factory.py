@@ -189,6 +189,84 @@ def review_allows_merge(verdict):
     return str(verdict or "").strip().upper() == "APPROVE"
 
 
+TIER_ORDER = ("trivial-task", "light-build-task", "standard-build-task", "heavy-build-task")
+_TIER_RANK = {name: rank for rank, name in enumerate(TIER_ORDER)}
+_STANDARD_PATHS = (
+    "product/backend/migrations/",
+    "product/backend/internal/auth/",
+    "product/backend/internal/eventstore/",
+)
+_HEAVY_PATHS = (
+    "product/backend/internal/eventstore/",
+    "product/backend/internal/projection/",
+    "product/backend/internal/command/",
+    "dev-ops/factory/",
+)
+
+
+def configured_models(entries):
+    """Return every model and backup model configured in models.yaml."""
+    models = []
+    for cfg in (entries or {}).values():
+        if not isinstance(cfg, dict):
+            continue
+        for key in ("model", "backup_model", "backup"):
+            value = cfg.get(key)
+            if isinstance(value, str) and value.strip():
+                models.append(normalize_model(value.strip()))
+    return models
+
+
+def validate_model_ids(entries, available):
+    """Return configured model IDs missing from the provider's model list."""
+    names = set()
+    for item in available or []:
+        first = str(item).strip().split()[0] if str(item).strip() else ""
+        if first:
+            names.add(normalize_model(first))
+    missing = []
+    for model in configured_models(entries):
+        if model not in names and model.split("#", 1)[0] not in names:
+            missing.append(model)
+    return sorted(set(missing))
+
+
+def tier_floor(tier, paths=()):
+    """Raise a complexity tier based on the paths a change touches.
+
+    Migrations, auth and the event store need at least a standard model;
+    event store, projections, commands and factory code need the strongest.
+    """
+    current = tier if tier in _TIER_RANK else "light-build-task"
+    floor = current
+    for path in paths or []:
+        value = str(path)
+        if value.startswith(_HEAVY_PATHS):
+            floor = "heavy-build-task"
+        elif value.startswith(_STANDARD_PATHS):
+            if _TIER_RANK[floor] < _TIER_RANK["standard-build-task"]:
+                floor = "standard-build-task"
+    return floor
+
+
+def model_for_fix(entries, labels, reasons):
+    """Return (model, backup, tier) for a fix session.
+
+    Ordinary CI fixes use the mid-tier fix-task entry; a changes-requested fix
+    keeps the issue's own tier because it may be a risky change.
+    """
+    reason_set = {str(r).strip() for r in (reasons or [])}
+    if "changes-requested" in reason_set:
+        return model_for_labels(entries, labels)
+    cfg = (entries or {}).get("fix-task")
+    if isinstance(cfg, dict) and cfg.get("model"):
+        backup = cfg.get("backup_model") or cfg.get("backup") or ""
+        if not backup:
+            backup = ((entries or {}).get("default") or {}).get("backup_model") or ""
+        return cfg["model"], backup, "fix-task"
+    return model_for_labels(entries, labels)
+
+
 def classify_gh_error(text):
     t = (text or "").lower()
     if "rate limit" in t or "429" in t or "secondary rate" in t or "abuse detection" in t:
@@ -1481,13 +1559,39 @@ def main(argv):
             "classify-gh|classify-git|should-retry|is-usage-filled|"
             "model-for-labels|claim-acquire|claim-release|emit|session-id|stream-error|"
             "classify-failure|error-fingerprint|trace-id|parse-tool-calls|export-trace|"
-            "trusted-logins|filter-plan-labels|review-model|role-skills|tail-lines|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
+            "trusted-logins|filter-plan-labels|review-model|role-skills|validate-model-ids|tier-floor|model-for-fix|tail-lines|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
             file=sys.stderr,
         )
         return 2
     cmd = argv[1]
     if cmd == "trusted-logins":
         print(",".join(sorted(trusted_logins_from_env())))
+        return 0
+    if cmd == "validate-model-ids":
+        # validate-model-ids <models.yaml> <available-file|->
+        import yaml
+        with open(argv[2], encoding="utf-8") as f:
+            entries = ((yaml.safe_load(f) or {}).get("labels") or {})
+        available = sys.stdin.read().splitlines() if argv[3] == "-" else open(argv[3], encoding="utf-8").read().splitlines()
+        missing = validate_model_ids(entries, available)
+        if missing:
+            print("\n".join(missing))
+            return 1
+        print("OK: all configured models are available")
+        return 0
+    if cmd == "tier-floor":
+        # tier-floor <tier> [path ...]
+        tier = argv[2] if len(argv) > 2 else ""
+        print(tier_floor(tier, argv[3:]))
+        return 0
+    if cmd == "model-for-fix":
+        # model-for-fix <models.yaml> <reasons-csv> [label ...]
+        import yaml
+        with open(argv[2], encoding="utf-8") as f:
+            entries = ((yaml.safe_load(f) or {}).get("labels") or {})
+        reasons = (argv[3] or "").split(",") if len(argv) > 3 else []
+        model, backup, tier = model_for_fix(entries, argv[4:], reasons)
+        print(f"{model}\t{backup}\t{tier}")
         return 0
     if cmd == "review-model":
         # review-model <models.yaml> <builder-model>

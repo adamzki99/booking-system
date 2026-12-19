@@ -72,6 +72,7 @@ SH
 
 cat > "$stubs/opencode" <<'SH'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "models" ]]; then exit 0; fi
 if [[ "${1:-}" != "--version" ]]; then
   printf '%s\n' "${GH_TOKEN:-}" > "$OPENCODE_TOKEN_FILE"
 fi

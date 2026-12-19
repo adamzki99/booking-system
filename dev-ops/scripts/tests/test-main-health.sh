@@ -83,6 +83,7 @@ SH
 
 cat > "$stubs/opencode" <<'SH'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "models" ]]; then exit 0; fi
 if [[ "${1:-}" == "--version" ]]; then printf 'test\n'; exit 0; fi
 printf '%s\n' "$*" >> "$OPENCODE_LOG"
 if [[ "${FAIL_OPENCODE:-0}" == "1" ]]; then

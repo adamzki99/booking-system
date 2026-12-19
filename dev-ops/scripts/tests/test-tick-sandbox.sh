@@ -5,7 +5,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 TICK="$SCRIPT_DIR/../../factory/tick.sh"
 PASS=0; FAIL=0
 fail() { echo "FAIL: $*" >&2; FAIL=$((FAIL + 1)); }
@@ -44,6 +43,7 @@ SH
 
 cat > "$stubs/opencode" <<'SH'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "models" ]]; then exit 0; fi
 if [[ "${1:-}" != "--version" ]]; then
   printf 'token=%s proxy=%s\n' "${GH_TOKEN:-}" "${HTTPS_PROXY:-}" >> "$OPENCODE_LOG"
 fi
