@@ -188,3 +188,11 @@ reviewer	skill	code-review	allow
 reviewer	skill	caveman	deny
 reviewer	skill	caveman-review	deny
 reviewer	skill	tdd	deny
+
+# ---- imported subagents (dev-ops/agent-sources) ----
+golang-pro	shell	go test ./...	allow
+golang-pro	shell	docker ps	deny
+golang-pro	shell	rm -rf /tmp/x	deny
+postgres-pro	shell	psql -c "select 1"	allow
+accessibility-tester	edit	product/frontend-solid/src/App.tsx	deny
+context-manager	edit	dev-ops/factory/tick.sh	allow
