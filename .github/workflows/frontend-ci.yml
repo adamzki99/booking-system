@@ -30,14 +30,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Tests
-        run: npm test
+      - name: Shared area checks
+        run: bash "$GITHUB_WORKSPACE/dev-ops/scripts/check.sh" frontend
 
       - name: Build
         run: npm run build
