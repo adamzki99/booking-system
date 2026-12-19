@@ -1108,8 +1108,13 @@ apply_plan_labels() { # $1 issue number
   emit_event plan_labels_applied issue="$issue" labels="$kept"
 }
 
-prompt_skills() { # $1 role, rest area labels
-  python3 "$SCRIPT_DIR/lib/factory.py" role-skills "$@"
+prompt_skills() { # $1 role, $2 optional comma-separated area labels
+  local role="$1" raw="${2:-}"
+  local -a areas=()
+  if [[ -n "$raw" ]]; then
+    IFS=, read -ra areas <<< "$raw"
+  fi
+  python3 "$SCRIPT_DIR/lib/factory.py" role-skills "$role" "${areas[@]}"
 }
 
 prompt_labels() {
@@ -1163,7 +1168,7 @@ Parameters:
 - Issue: #$1
 - Build marker for the issue comment: $BUILD_MARKER
 - Allowed labels: $(prompt_labels)
-- Skills: $(prompt_skills build ${2//,/ })
+- Skills: $(prompt_skills build "$2")
 
 You do not merge: the orchestrator decides after this session.
 Mark the PR ready with gh pr ready once every required check passes.
