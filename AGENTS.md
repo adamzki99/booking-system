@@ -8,6 +8,15 @@ This repository builds a **reusable booking platform**. It was first deployed as
 
 A working application is made by combining the generic `product/` with one deployment folder under `projects/<name>/`.
 
+## Area guides
+
+Each area has its own AGENTS.md with a package map and golden-path links:
+
+- `product/backend/AGENTS.md`
+- `product/frontend-solid/AGENTS.md`
+- `projects/sauna/sidecar/AGENTS.md`
+- `dev-ops/factory/AGENTS.md`
+
 ## Repository layout
 
 Each top-level directory is a "group" within the organization:

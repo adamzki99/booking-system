@@ -418,7 +418,7 @@ ROLE_SKILLS = {
 }
 AREA_SKILLS = {
     "backend": "es-feature",
-    "frontend": "frontend-design",
+    "frontend": "ui-conventions",
     "dev-ops": "lean-build",
 }
 
