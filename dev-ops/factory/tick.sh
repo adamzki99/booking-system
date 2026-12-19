@@ -1343,8 +1343,14 @@ record_token_refresh_failure() {
   local kind="$1" ref="$2" run_id="$3" model="$4" trace_id="$5"
   local issue_id="$6" pr_number="$7" fallback_level="$8"
   local duration_ms=$(( $(date +%s%3N) - FACTORY_LAST_RUN_START_MS ))
+  local agent=""
+  case "$kind" in
+    plan) agent="planner" ;;
+    build) agent="builder" ;;
+    fix) agent="fixer" ;;
+  esac
   emit_event agent.run.failed run_id="$run_id" attempt=1 fallback_level="$fallback_level" \
-    kind="$kind" model="$model" issue_id="$issue_id" pr_number="$pr_number" session_id="" \
+    kind="$kind" agent_id="$agent" model="$model" issue_id="$issue_id" pr_number="$pr_number" session_id="" \
     trace_id="$trace_id" exit_code=1 duration_ms="$duration_ms" outcome="failed" failure_reason="auth"
   log "could not refresh GitHub App token for $kind session #$ref"
   case "$kind" in
