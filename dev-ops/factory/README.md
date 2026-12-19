@@ -338,6 +338,13 @@ distinct run (new `run_id`) and reports its own `session_id`.
   files in `origin/main` do not match the owner-approved manifest on
   `factory-guardrail-approved` (see below).
 
+## Orchestration decision
+
+The evaluation of moving factory orchestration to Temporal is recorded in
+[`../docs/adr/0001-factory-orchestration-temporal.md`](../docs/adr/0001-factory-orchestration-temporal.md).
+The current decision is to keep the tick and run a bounded spike before any
+migration.
+
 ## Guardrail attestation gate
 
 The agent and config files that OpenCode loads in the worktree
