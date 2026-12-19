@@ -862,7 +862,7 @@ record_session_lesson() { # $1 issue or PR ref
   mkdir -p "$(dirname "$LESSONS_FILE")" 2>/dev/null || true
   {
     printf '\n### %s - #%s - %s\n\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ref" "${FACTORY_LAST_FAILURE_REASON:-unknown}"
-    printf '```\n%s\n```\n' "$excerpt"
+    printf '%s\n%s\n%s\n' '```' "$excerpt" '```'
   } >> "$LESSONS_FILE" 2>/dev/null || log "could not write $LESSONS_FILE"
 }
 
