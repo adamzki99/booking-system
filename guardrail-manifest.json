@@ -1,20 +1,20 @@
 {
-  "approved_at": "2026-12-19T14:09:35Z",
-  "approved_commit": "bd28a683edac86bd2110e56de8eaec2caedc6bd3",
+  "approved_at": "2026-12-19T14:19:31Z",
+  "approved_commit": "631d92fced57d1a08fd0d4b273d0fa59b2b9c360",
   "entries": [
     {
       "mode": "100644",
-      "oid": "ce9161ff3bcfa6e9f026b3ca72efe3e1c6cb0300",
+      "oid": "029eaecc20a543355949f67ce4179b63390dd9ed",
       "path": ".opencode/agents/builder.md"
     },
     {
       "mode": "100644",
-      "oid": "625fd217ba490c2d2698ede8197300eec4b8d413",
+      "oid": "11b34e1692db2e5ce49bcad87a15367b4842c7fe",
       "path": ".opencode/agents/fixer.md"
     },
     {
       "mode": "100644",
-      "oid": "89490e6a0ef791a7a5e2d9954060242a8c84cb05",
+      "oid": "d8160c4c7b4468bf960123f81640f9d1ff3e8474",
       "path": ".opencode/agents/planner.md"
     },
     {
@@ -24,7 +24,7 @@
     },
     {
       "mode": "100644",
-      "oid": "41e7f5fd208f04317a9b2f64d3a895abf2e9d089",
+      "oid": "00ea885708fe998410171a21c75052ea89cc591e",
       "path": ".opencode/commands/create-github-issue.md"
     },
     {
