@@ -1,6 +1,6 @@
 {
-  "approved_at": "2026-12-19T13:59:03Z",
-  "approved_commit": "39f345d37e6002fd5f4e3b76b8718ab986de9f6e",
+  "approved_at": "2026-12-19T14:09:35Z",
+  "approved_commit": "bd28a683edac86bd2110e56de8eaec2caedc6bd3",
   "entries": [
     {
       "mode": "100644",
@@ -34,13 +34,28 @@
     },
     {
       "mode": "100644",
-      "oid": "113c36cfaaa02d313e12c2bed1c7b1c9d1f11d45",
+      "oid": "4333d7b87451a88f800fffd5663722231ce2afb1",
+      "path": ".opencode/commands/e2e.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "721eeea9bfd742d08c0f518d4e0f4f6aa33ee503",
       "path": ".opencode/commands/lint-frontend.md"
     },
     {
       "mode": "100644",
-      "oid": "7417cfb104e1c5bf318953ea746f5b9ab06f5d05",
+      "oid": "a4f0fe607c0327116c600c2d2b9c40635598c9fc",
       "path": ".opencode/commands/test-backend.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "2206df2173ff7c6990f3012368b043b71a4e52d2",
+      "path": ".opencode/commands/test-frontend.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "67b41420008abdfb40041c5322620716d15017af",
+      "path": ".opencode/commands/test-sidecar.md"
     },
     {
       "mode": "100644",
