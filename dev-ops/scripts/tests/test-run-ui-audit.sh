@@ -3,7 +3,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 SCRIPT="$SCRIPT_DIR/../run-ui-audit.sh"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." >/dev/null && pwd)"
 PASS=0; FAIL=0
 fail() { echo "FAIL: $*" >&2; FAIL=$((FAIL+1)); }
 pass() { PASS=$((PASS+1)); }
