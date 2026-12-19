@@ -20,18 +20,6 @@
 # https://opencode.ai/v2/docs/skills/
 
 skills:
-  - id: skill-creator
-    repo: https://github.com/anthropics/skills.git
-    path: skills/skill-creator
-    ref: 6e83444ffacecd38b93d1be8381967de84a427f6
-
-  - id: pdf
-    repo: https://github.com/anthropics/skills.git
-    path: skills/pdf
-    ref: 6e83444ffacecd38b93d1be8381967de84a427f6
-
-  # Upstream anthropics/skills skills/frontend-design, with repository rules
-  # added (fixed Solid stack, mockups, theme tokens).
   - id: frontend-design
     local_path: dev-ops/skills/frontend-design
 
@@ -42,6 +30,7 @@ skills:
 
   # Upstream mattpocock/skills skills/engineering/implement, with the
   # frontend mockup paragraph added and code-review run before committing.
+
   - id: implement
     local_path: dev-ops/skills/implement
 
@@ -68,6 +57,7 @@ skills:
   # Replaces anthropics/skills webapp-testing (Python Playwright against a
   # local server), which does not match this repository's TypeScript
   # Playwright suite in dev-ops/testing.
+
   - id: playwright-e2e
     local_path: dev-ops/skills/playwright-e2e
 
@@ -83,16 +73,6 @@ skills:
   - id: caveman
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/caveman
-    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
-
-  - id: ultracave
-    repo: https://github.com/juliusbrussee/caveman.git
-    path: skills/ultracave
-    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
-
-  - id: megacave
-    repo: https://github.com/juliusbrussee/caveman.git
-    path: skills/megacave
     ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
   - id: investigate-first
@@ -133,9 +113,4 @@ skills:
   - id: caveman-review
     repo: https://github.com/juliusbrussee/caveman.git
     path: skills/caveman-review
-    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
-
-  - id: caveman-compress
-    repo: https://github.com/juliusbrussee/caveman.git
-    path: skills/caveman-compress
     ref: 41d4d9afb04a62a4ced3285326998b44895493b1

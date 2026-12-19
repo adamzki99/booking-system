@@ -1,3 +1,4 @@
 repo: https://github.com/juliusbrussee/caveman.git
 path: skills/lean-build
-ref: default
+ref: 41d4d9afb04a62a4ced3285326998b44895493b1
+tree_hash: a1146e599b496682643d8d54977e1ef791c4f23697ea73bc943b6df7fd58b405

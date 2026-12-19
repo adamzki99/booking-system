@@ -128,6 +128,8 @@ jobs:
         run: bash dev-ops/scripts/validate-opencode-config.sh
       - name: Check agent permission rules and shared hard-deny consistency
         run: bash dev-ops/scripts/check-opencode-permissions.sh
+      - name: Check vendored skills are pinned and unmodified
+        run: bash dev-ops/scripts/check-skill-integrity.sh
 
   ci-gate:
     name: ci-gate
