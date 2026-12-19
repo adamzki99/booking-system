@@ -26,6 +26,7 @@ run bash dev-ops/scripts/tests/test-tick-worktree.sh
 run bash dev-ops/scripts/tests/test-main-health.sh
 run bash dev-ops/scripts/tests/test-agent-markers.sh
 run bash dev-ops/scripts/tests/test-factory-skills.sh
+run bash dev-ops/scripts/tests/test-skill-targets.sh
 run bash dev-ops/scripts/tests/test-check-script.sh
 run bash dev-ops/scripts/tests/test-create-issue.sh
 run bash dev-ops/scripts/tests/test-factory-bench.sh

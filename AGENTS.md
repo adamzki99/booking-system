@@ -17,6 +17,21 @@ Each area has its own AGENTS.md with a package map and golden-path links:
 - `projects/sauna/sidecar/AGENTS.md`
 - `dev-ops/factory/AGENTS.md`
 
+## Agentic tooling layout
+
+- `AGENTS.md` is the tool-neutral instruction layer; both OpenCode and
+  Freehand read it.
+- `dev-ops/skills/` holds the skills this repository edits.
+  `dev-ops/scripts/request-skills.sh` installs them into `.opencode/skills/`
+  for OpenCode and mirrors them into `.agents/skills/` for Freehand. Never
+  edit the installed copies by hand.
+- `.opencode/agents/` and `.opencode/commands/` are OpenCode-specific (they
+  use the OpenCode V2 permission format). Freehand has no equivalent agent
+  file format; its repository-level configuration lives under `.freehand/`.
+- `opencode.jsonc` configures OpenCode only.
+- `bash dev-ops/scripts/check-skill-integrity.sh` verifies both skill
+  directories are pinned and identical.
+
 ## Repository layout
 
 Each top-level directory is a "group" within the organization:

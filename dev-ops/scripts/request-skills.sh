@@ -16,6 +16,9 @@ set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 CONFIG="${SKILLS_CONFIG:-$REPO_ROOT/dev-ops/skills.yaml}"
 SKILLS_DIR="$REPO_ROOT/.opencode/skills"
+# Freehand discovers skills in .agents/skills (OpenCode does not). Keep a real
+# copy there instead of a symlink so every harness sees ordinary directories.
+MIRROR_SKILLS_DIR="$REPO_ROOT/.agents/skills"
 BASE_BRANCH="${BASE_BRANCH:-main}"
 MODE="pr"
 [[ "${1:-}" == "--local" ]] && MODE="local"
@@ -106,6 +109,23 @@ install_local_skill() { # $1 local path, $2 dest
   write_source "$dest" "" "" "" "$local_path"
 }
 
+# Mirror the installed skills into .agents/skills for Freehand.
+sync_skills_mirror() {
+  local skill id
+  mkdir -p "$MIRROR_SKILLS_DIR"
+  for skill in "$SKILLS_DIR"/*; do
+    [[ -d "$skill" ]] || continue
+    id="$(basename "$skill")"
+    if [[ -d "$MIRROR_SKILLS_DIR/$id" ]] \
+        && diff -qr "$skill" "$MIRROR_SKILLS_DIR/$id" >/dev/null 2>&1; then
+      continue
+    fi
+    rm -rf "$MIRROR_SKILLS_DIR/$id"
+    cp -a "$skill" "$MIRROR_SKILLS_DIR/$id"
+    log "mirrored '$id' to .agents/skills"
+  done
+}
+
 added=()
 while IFS=$'\037' read -r id repo path ref local_path; do
   [[ "$id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "invalid skill id '$id' (use kebab-case)"
@@ -161,6 +181,8 @@ while IFS=$'\037' read -r id repo path ref local_path; do
     log "WARNING: '$id' has no SKILL.md at $repo/$path - skipped"
   fi
 done < <(read_config)
+
+sync_skills_mirror
 
 [[ ${#added[@]} -gt 0 ]] || { log "nothing new to add"; exit 0; }
 log "installed: ${added[*]}"
