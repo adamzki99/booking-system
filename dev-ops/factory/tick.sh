@@ -888,6 +888,20 @@ Built in PR #$2 (head $3); the orchestrator armed squash auto-merge."
   fi
 }
 
+failing_ci_excerpt() { # $1 PR, $2 issue
+  local run_id=""
+  if ! gh_run_capture "fix_ci_run" gh run list --branch "factory/issue-$2" --limit 1 \
+      --json databaseId --jq '.[0].databaseId // empty'; then
+    return 0
+  fi
+  run_id="$GH_OUT"
+  [[ -n "$run_id" ]] || return 0
+  if ! gh_run_capture "fix_ci_log" gh run view "$run_id" --log-failed; then
+    return 0
+  fi
+  printf '%s' "$GH_OUT" | python3 "$SCRIPT_DIR/lib/factory.py" tail-lines 200
+}
+
 orchestrate_session_merge() { # $1 kind, $2 issue, $3 PR, $4 model
   local kind="$1" issue="$2" pr="$3" model="$4"
   local sha="" state="" owner="" head_owner="" cross=""
@@ -1094,6 +1108,10 @@ apply_plan_labels() { # $1 issue number
   emit_event plan_labels_applied issue="$issue" labels="$kept"
 }
 
+prompt_skills() { # $1 role, rest area labels
+  python3 "$SCRIPT_DIR/lib/factory.py" role-skills "$@"
+}
+
 prompt_labels() {
   python3 - "$MODELS_CONFIG" <<'LABELPY'
 import sys, yaml
@@ -1122,6 +1140,8 @@ $PLAN_MARKER
    backend, frontend, dev-ops. Never write "$APPROVED_LABEL" - only the
    repository owner applies it, and the orchestrator refuses it.
 
+- Skills: $(prompt_skills plan)
+
 Do not modify any code or files. Use the skills listed in the Skills section
 of .opencode/agents/planner.md; there is no user to ask, so put open
 questions in the plan and label the issue needs-info.
@@ -1133,7 +1153,7 @@ dev-ops/scripts/validate-issue-body.sh.
 EOF
 }
 
-build_prompt() { # $1 issue number
+build_prompt() { # $1 issue number, $2 area labels
   cat << EOF
 You are the builder agent of this software factory. Implement GitHub issue #$1
 and take it to a reviewed, ready-for-review pull request. Follow
@@ -1143,6 +1163,7 @@ Parameters:
 - Issue: #$1
 - Build marker for the issue comment: $BUILD_MARKER
 - Allowed labels: $(prompt_labels)
+- Skills: $(prompt_skills build ${2//,/ })
 
 You do not merge: the orchestrator decides after this session.
 Mark the PR ready with gh pr ready once every required check passes.
@@ -1150,7 +1171,7 @@ Report the PR number, head SHA and final check status.
 EOF
 }
 
-fix_prompt() { # $1 PR number, $2 issue number, $3 reasons, $4 marker
+fix_prompt() { # $1 PR number, $2 issue number, $3 reasons, $4 marker, $5 CI excerpt
   cat << EOF
 You are the fix agent of this software factory. PR #$1 (issue #$2, branch
 factory/issue-$2) is open but blocked from merge. Make it mergeable by
@@ -1161,6 +1182,10 @@ Parameters:
 - Issue: #$2
 - Blocking reasons reported by GitHub: $3
 - Completion marker for your PR comment: $4
+- Skills: $(prompt_skills fix)
+
+Failing CI log excerpt (at most the last 200 lines):
+$5
 
 Do not merge: the orchestrator decides after this session.
 EOF
@@ -2205,7 +2230,8 @@ if [[ "$MAX_FIX_SESSIONS" -gt 0 ]]; then
       emit_event dry_run kind="fix" pr="$pr_number" issue="$issue_number"
       fix_count=$((fix_count + 1))
     else
-      fix_base_prompt="$(fix_prompt "$pr_number" "$issue_number" "$reasons" "$marker")"
+      fix_log_excerpt="$(failing_ci_excerpt "$pr_number" "$issue_number")"
+      fix_base_prompt="$(fix_prompt "$pr_number" "$issue_number" "$reasons" "$marker" "$fix_log_excerpt")"
       if ! fix_context="$(prompt_context "$issue_number" "$pr_number")"; then
         log "could not build trusted context for PR #$pr_number; skipping session"
         emit_event marker_skip pr="$pr_number" reason="context-unavailable"
@@ -2435,7 +2461,7 @@ if [[ -n "$build_issue" ]]; then
       log "issue #$build_issue already claimed for build; skipping"
       emit_event claim_conflict issue="$build_issue" reason="${build_claim:-claim-failed}" kind="build"
     else
-      build_base_prompt="$(build_prompt "$build_issue")"
+      build_base_prompt="$(build_prompt "$build_issue" "$area_labels")"
       if ! build_context="$(prompt_context "$build_issue")"; then
         log "could not build trusted context for issue #$build_issue; skipping session"
         emit_event marker_skip issue="$build_issue" reason="context-unavailable"

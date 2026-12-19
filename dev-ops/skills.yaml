@@ -105,12 +105,3 @@ skills:
     path: skills/verify-and-stop
     ref: 41d4d9afb04a62a4ced3285326998b44895493b1
 
-  - id: caveman-commit
-    repo: https://github.com/juliusbrussee/caveman.git
-    path: skills/caveman-commit
-    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
-
-  - id: caveman-review
-    repo: https://github.com/juliusbrussee/caveman.git
-    path: skills/caveman-review
-    ref: 41d4d9afb04a62a4ced3285326998b44895493b1
