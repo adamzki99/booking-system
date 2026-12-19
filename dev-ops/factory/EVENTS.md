@@ -152,6 +152,12 @@ include `detail` with a short changed-path summary. `factory_config_ok` and
 available. Every event carries `factory_sha`, the commit of that tag (or
 `origin/main` when it is missing).
 
+Run events carry token, cost, tool, skill and file fields (`input_tokens`,
+`output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+`cost_usd`, `tool_calls`, `skills_loaded`, `files_changed`) plus the short
+aliases `tokens_in`, `tokens_out`, `cost` and `pr`. `factory.py session-usage
+<logfile>` prints the same summary for a recorded stream.
+
 `factory.queue` is emitted once per tick (also in dry-run) with integer counts:
 `infant` (open, no labels), `planned` (has plan marker, not approved),
 `approved_waiting` (approved, no factory PR), `in_pr` (open factory PR),
