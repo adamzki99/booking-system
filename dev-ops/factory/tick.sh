@@ -1094,6 +1094,16 @@ apply_plan_labels() { # $1 issue number
   emit_event plan_labels_applied issue="$issue" labels="$kept"
 }
 
+prompt_labels() {
+  python3 - "$MODELS_CONFIG" <<'LABELPY'
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    cfg = yaml.safe_load(f) or {}
+labels = [name for name in (cfg.get("labels") or {}) if name not in ("default", "plan-task")]
+print(", ".join(labels + ["backend", "frontend", "dev-ops"]))
+LABELPY
+}
+
 plan_prompt() { # $1 issue number
   cat << EOF
 You are the planning agent of this software factory. Turn GitHub issue #$1
@@ -1125,114 +1135,34 @@ EOF
 
 build_prompt() { # $1 issue number
   cat << EOF
-You are the builder agent of this software factory. Implement GitHub issue
-#$1 and take it to a reviewed, ready-for-review pull request. Follow the
-builder agent workflow in .opencode/agents/builder.md (single owner of the
-issue-to-PR lifecycle). You do not merge: a human (or GitHub auto-merge, when
-enabled) merges after this session.
+You are the builder agent of this software factory. Implement GitHub issue #$1
+and take it to a reviewed, ready-for-review pull request. Follow
+.opencode/agents/builder.md for the workflow, rules and skills.
 
-Use the skills listed in the Skills section of .opencode/agents/builder.md,
-under its factory overrides; your permissions allow only those skills. Apply
-them based on the issue; do not force them on every issue.
-If a follow-up issue must be filed, report it as a blocker
-or in the PR body; the planner files follow-ups with the
-\`/create-github-issue\` command (see
-\`.opencode/commands/create-github-issue.md\`) rather than ad hoc
-gh issue create, so the body follows the agentic template and passes
-\`dev-ops/scripts/validate-issue-body.sh\`.
-Factory delivery rules (these override generic skill defaults where they
-conflict):
-1. The issue body and trusted-author comments are already supplied in the prompt; do not fetch comments yourself.
-2. Inspect repository/working-tree state with git status in the primary
-   checkout; never modify it. Create an isolated per-issue worktree and a
-   descriptive feature branch (factory/issue-$1) based on the latest
-   origin/main. Reuse an existing worktree/branch if present and verify its
-   state. Keep all changes isolated to the worktree. Persist execution state in
-   <worktree>/.factory-deliver-state.json (gitignored) and mirror milestones
-   as GitHub comments. Track issue URL, base branch, worktree, branch,
-   progress, commits, PR number/URL, CI statuses, remediation attempts,
-   blockers, merge status.
-3. If acceptance criteria are missing/ambiguous, document the blocker and stop.
-4. Implement the smallest change that satisfies the issue. Follow AGENTS.md; add
-   tests where the project has tests. Keep the change minimal.
-5. Review staged changes, commit with clear messages, push the branch.
-6. Draft PR creation: detect an existing PR for the branch first
-   (gh pr list --head factory/issue-$1); reuse it. Otherwise create in draft
-   mode: gh pr create --draft against the base branch. Include Closes #$1.
-   Do not mark ready for review automatically.
-7. CI monitoring: identify checks (gh pr checks), wait (gh pr checks --watch).
-   Distinguish success/failed/pending/cancelled/skipped; do not treat pending
-   as success. Retrieve logs for failures (gh run view, gh run view --log-failed).
-   Run local checks first (gofmt -l ., go vet ./..., go test ./...,
-   go build ./cmd/server for backend). Do not proceed while required checks run
-   or fail.
-8. CI remediation: fix root cause in the worktree, add/update tests, run checks
-   locally, commit and push, wait for CI. Retry at most 3 cycles. Never disable
-   tests, weaken gates, edit CI config to bypass failures, or make unrelated changes.
-   If unfixable, document root cause and report blocker.
-9. Review and readiness: run the reviewer subagent and fix its blocker and
-   major findings (at most two review rounds, see builder.md section 8b).
-   Then verify all required checks passed, acceptance criteria met, no
-   blockers/unrelated changes, reviewer APPROVE, PR mergeable, no conflicts.
-   If all pass, mark the PR ready (gh pr ready) and record the PR state
-   (gh pr view --json state,mergedAt). Do not merge: the orchestrator decides
-   after this session. If blocked, do not bypass; report the blocking
-   condition and leave the PR in draft for human intervention.
-10. Retain the worktree and report its path. Do not remove the worktree or
-     branch; the orchestrator handles the PR after this session.
-11. Report the PR number, head SHA, and final check status. Do not post a
-     build marker; the orchestrator posts it when it arms auto-merge.
+Parameters:
+- Issue: #$1
+- Build marker for the issue comment: $BUILD_MARKER
+- Allowed labels: $(prompt_labels)
+
+You do not merge: the orchestrator decides after this session.
+Mark the PR ready with gh pr ready once every required check passes.
+Report the PR number, head SHA and final check status.
 EOF
 }
 
 fix_prompt() { # $1 PR number, $2 issue number, $3 reasons, $4 marker
   cat << EOF
-You are the fix agent of this software factory. Pull request #$1 (for issue
-#$2, branch factory/issue-$2) is open but blocked from merge. Make it
-mergeable. Resume the builder lifecycle from .opencode/agents/fixer.md rather
-than duplicating logic.
+You are the fix agent of this software factory. PR #$1 (issue #$2, branch
+factory/issue-$2) is open but blocked from merge. Make it mergeable by
+following .opencode/agents/fixer.md.
 
-Blocking reasons reported by GitHub: $3
-(failing-checks = status/CI failures; changes-requested = review requested
-changes; conflicts = merge conflicts / not mergeable; stale-draft = a draft
-older than the session timeout; unmerged-green = all checks green and mergeable
-but not merged. An UNKNOWN mergeable value is deferred to the next tick and is
-not reported here.)
+Parameters:
+- PR: #$1
+- Issue: #$2
+- Blocking reasons reported by GitHub: $3
+- Completion marker for your PR comment: $4
 
-1. Read checks: gh pr checks $1 || true. The issue body, PR body, and trusted-author comments are already supplied in the prompt.
-2. Locate/reuse the existing worktree for the PR branch; verify branch and status.
-   Read <worktree>/.factory-deliver-state.json if present and verify against
-   actual Git/GitHub state. Never modify unrelated working directories.
-3. Conflicts: fetch and rebase onto origin/main. Resolve by understanding both
-   sides; never blanket-accept one side. Re-run tests and push with
-   --force-with-lease.
-4. Failing checks: retrieve logs (gh run view, gh run view --log-failed),
-   reproduce/fix root cause in the worktree, add/update tests, run checks
-   locally.
-5. Requested changes: address each comment; if unclear or conflicting, reply on
-   the PR and stop rather than guessing.
-6. Push fixes to the PR branch. Watch CI: gh pr checks $1 --watch. Wait for
-   ALL required checks and security analyses (Backend CI, Security, Semgrep)
-   to complete and pass. Do not merge: the orchestrator decides after this
-   session.
-7. CI remediation retry limit: 3 cycles. Never disable tests, weaken quality
-   gates, modify CI config to bypass failures, or make unrelated changes.
-8. Readiness: verify required checks, acceptance criteria, no blockers, reviews/
-   protection, mergeability, no conflicts. If blocked by reviews, protection,
-   permissions, conflicts, or policy: do not bypass; report the blocking
-   condition and leave the PR for human intervention.
-9. If you changed code, run the reviewer subagent and fix its blocker and
-   major findings (at most two review rounds). If eligible, mark the PR
-   ready (gh pr ready) and record the PR state (gh pr view $1 --json
-   state,mergedAt) in the state file. Do not merge.
-10. Post one comment on PR #$1 summarizing what you fixed and the merge/result
-     status. The comment body must start with this exact marker line (a
-     completion marker; the orchestrator owns the attempt budget):
-
-$4
-
-Report the PR number, head SHA, and final check status. The orchestrator
-handles merging and the issue build marker.
+Do not merge: the orchestrator decides after this session.
 EOF
 }
 
