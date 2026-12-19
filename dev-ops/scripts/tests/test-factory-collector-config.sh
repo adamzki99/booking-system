@@ -76,6 +76,10 @@ while idx < len(text):
     if idx >= len(text): break
     doc, idx = decoder.raw_decode(text, idx)
     for rl in doc.get("resourceLogs") or []:
+        resource = {a["key"]: list((a.get("value") or {}).values())[0]
+                    for a in (rl.get("resource") or {}).get("attributes") or []}
+        assert resource.get("deployment.environment") == "dev", resource
+        assert resource.get("host.name") == "test-host", resource
         for sl in rl.get("scopeLogs") or []:
             for record in sl.get("logRecords") or []:
                 if record.get("timeUnixNano"):

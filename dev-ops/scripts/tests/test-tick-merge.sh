@@ -209,5 +209,15 @@ grep -Fq 'pr edit 100 --add-label needs-owner-review' "$gh_log" \
 grep -Fq 'pr merge' "$gh_log" \
   && fail "sensitive path must not be auto-merged" || pass "sensitive path is not auto-merged"
 
+# Every event belongs to the tick trace.
+if python3 - "$tmp/primary/events.jsonl" <<'TRACEPY'
+import json, sys
+events = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+assert all(event.get("trace_id") for event in events), [e.get("event") for e in events if not e.get("trace_id")]
+ids = {event["trace_id"] for event in events}
+assert len(ids) == 1, (ids, [(e.get("event"), e.get("trace_id")) for e in events])
+TRACEPY
+then pass "every event carries one tick trace id"; else fail "tick trace id missing or inconsistent"; fi
+
 echo "PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]]

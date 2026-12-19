@@ -154,17 +154,19 @@ emit_event() {
   local event="${1:-}"; shift || true
   # Add the short aliases used by shipped dashboards next to the canonical
   # fields, without changing what the callers pass.
-  local kv
+  local kv has_trace=0
   local -a mapped=()
   for kv in "$@"; do
     mapped+=("$kv")
     case "$kv" in
+      trace_id=*) has_trace=1 ;;
       input_tokens=*) mapped+=("tokens_in=${kv#*=}") ;;
       output_tokens=*) mapped+=("tokens_out=${kv#*=}") ;;
       cost_usd=*) mapped+=("cost=${kv#*=}") ;;
       pr_number=*) mapped+=("pr=${kv#*=}") ;;
     esac
   done
+  [[ "$has_trace" -eq 1 ]] || mapped+=("trace_id=$FACTORY_TRACE_ID")
   if ! python3 "$SCRIPT_DIR/lib/factory.py" emit \
        "$event" "$FACTORY_LOG_FILE" "$TICK_ID" "$DRY_RUN" "$ON_USAGE_FILLED" \
        "$FACTORY_ENV" "$HOSTNAME_VAL" "$FACTORY_ID" "$FACTORY_REPO" "${mapped[@]}" 2>/dev/null; then
@@ -184,11 +186,12 @@ emit_event() {
         trace_id) trace_id="$v" ;;
         run_id) run_id="$v" ;;
         duration_ms) duration_ms="$v"; trace_args+=("$k=$v") ;;
-        session_id|kind|agent_id|model|repo|issue_id|pr_number|attempt|fallback_level|outcome|failure_reason)
+        session_id|kind|agent_id|model|repo|issue_id|pr_number|attempt|fallback_level|outcome|failure_reason|parent_span_id)
           trace_args+=("$k=$v")
           ;;
       esac
     done
+    trace_args+=("parent_span_id=$FACTORY_TICK_ROOT_SPAN_ID")
     if [[ -n "${FACTORY_LAST_RUN_START_MS:-}" ]]; then
       trace_args+=("start_ns=$((FACTORY_LAST_RUN_START_MS * 1000000))")
       if [[ -n "$duration_ms" ]]; then
@@ -365,10 +368,29 @@ trusted_logins() {
 TICK_ID="$(python3 -c 'import secrets;print(secrets.token_hex(16))' 2>/dev/null || echo 00000000000000000000000000000000)"
 TICK_START_MS="$(date +%s%3N)"
 TICK_START_SEC="$(date +%s)"
+TICK_START_NS="$(date +%s%N 2>/dev/null || echo $((TICK_START_MS * 1000000)))"
+# One trace per tick: the root span is exported at exit and every session span
+# is a child of it.
+FACTORY_TRACE_ID="${FACTORY_TRACE_ID:-$(python3 -c 'import secrets;print(secrets.token_hex(16))' 2>/dev/null || echo 00000000000000000000000000000000)}"
+FACTORY_TICK_ROOT_SPAN_ID="${FACTORY_TICK_ROOT_SPAN_ID:-$(python3 -c 'import secrets;print(secrets.token_hex(8))' 2>/dev/null || echo 0000000000000000)}"
+export FACTORY_TRACE_ID FACTORY_TICK_ROOT_SPAN_ID
+
+export_tick_root_span() { # $1 exit code
+  [[ -n "$FACTORY_OTLP_TRACES_ENDPOINT" ]] || return 0
+  local end_ns outcome
+  end_ns="$(date +%s%N 2>/dev/null || echo $(( $(date +%s%3N) * 1000000 )))"
+  if [[ "$1" -eq 0 ]]; then outcome="success"; else outcome="failure"; fi
+  python3 "$SCRIPT_DIR/lib/factory.py" export-tick-trace \
+    "$FACTORY_TRACE_ID" "$FACTORY_TICK_ROOT_SPAN_ID" "$FACTORY_OTLP_TRACES_ENDPOINT" \
+    "$TICK_START_NS" "$end_ns" \
+    outcome="$outcome" tick_id="$TICK_ID" factory_id="$FACTORY_ID" \
+    host.name="$HOSTNAME_VAL" deployment.environment="$FACTORY_ENV" >/dev/null 2>&1 || true
+}
 
 on_exit() {
   local rc=$?
   if command -v stop_egress_proxy >/dev/null 2>&1; then stop_egress_proxy || true; fi
+  export_tick_root_span "$rc"
   emit_event tick_end exit_code="$rc" duration_ms="$(( $(date +%s%3N 2>/dev/null || echo "$TICK_START_MS") - TICK_START_MS ))" telemetry_errors="$TELEMETRY_ERRORS"
   if [[ "$TICK_LOCK_SKIPPED" -eq 0 ]]; then
     write_metrics_file "$rc"
@@ -1643,7 +1665,7 @@ start_session() { # $1 kind, $2 issue_id, $3 pr_number, $4 title, $5 model, $6 b
   local run_id attempt=1 fallback_level="primary" trace_id
   FACTORY_LAST_RUN_FALLBACK_LEVEL="primary"
   run_id="$(python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null || echo "${TICK_ID}-${kind}-${ref}")"
-  trace_id="$(python3 "$SCRIPT_DIR/lib/factory.py" trace-id 2>/dev/null || python3 -c 'import uuid;print(uuid.uuid4().hex)')"
+  trace_id="$FACTORY_TRACE_ID"
   local agent_ver
   agent_ver="$(agent_version "$agent")"
   local pv

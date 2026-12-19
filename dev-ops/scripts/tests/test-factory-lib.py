@@ -837,7 +837,7 @@ def test_build_run_spans_from_fixture():
     )
     assert spans, "expected spans"
     root = spans[0]
-    assert root["name"] == "factory.agent.run"
+    assert root["name"] == "factory.build"
     assert root["traceId"] == "0123456789abcdef0123456789abcdef"
     attrs = {a["key"]: a["value"] for a in root["attributes"]}
     assert attrs["factory.run_id"]["stringValue"] == "run-1"
@@ -1187,3 +1187,14 @@ def test_session_usage_cli(tmp_path):
     usage = __import__("json").loads(out)
     assert usage["tokens_in"] == 10
     assert usage["cost"] == 0.5
+
+
+def test_run_spans_link_to_the_tick_root():
+    import factory_trace
+    spans = factory_trace.build_run_spans(
+        trace_id="a" * 32, run_id="run-1", kind="build", parent_span_id="b" * 16,
+    )
+    root = spans[0]
+    assert root["name"] == "factory.build"
+    assert root["parentSpanId"] == "b" * 16
+    assert all(span["traceId"] == "a" * 32 for span in spans)
