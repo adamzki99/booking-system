@@ -1108,6 +1108,22 @@ apply_plan_labels() { # $1 issue number
   emit_event plan_labels_applied issue="$issue" labels="$kept"
 }
 
+check_hint() { # $1 optional comma-separated area labels
+  local raw="${1:-}" area
+  local -a areas=() hints=()
+  if [[ -n "$raw" ]]; then
+    IFS=, read -ra areas <<< "$raw"
+  fi
+  for area in "${areas[@]}"; do
+    case "$area" in
+      backend|frontend|sidecar) hints+=("bash dev-ops/scripts/check.sh $area") ;;
+      dev-ops) hints+=("bash dev-ops/factory/validate.sh") ;;
+    esac
+  done
+  [[ ${#hints[@]} -gt 0 ]] || hints=("bash dev-ops/scripts/check.sh all")
+  printf '%s' "${hints[*]}"
+}
+
 prompt_skills() { # $1 role, $2 optional comma-separated area labels
   local role="$1" raw="${2:-}"
   local -a areas=()
@@ -1169,6 +1185,7 @@ Parameters:
 - Build marker for the issue comment: $BUILD_MARKER
 - Allowed labels: $(prompt_labels)
 - Skills: $(prompt_skills build "$2")
+- Local checks before the PR: $(check_hint "$2")
 
 You do not merge: the orchestrator decides after this session.
 Mark the PR ready with gh pr ready once every required check passes.
