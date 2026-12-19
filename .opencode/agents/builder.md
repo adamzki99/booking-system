@@ -170,6 +170,9 @@ permissions:
   - { action: shell, resource: "git push * -d *", effect: deny }
   - { action: shell, resource: "git push * :*", effect: deny }
   # END shared hard denies. Role-specific rules may follow.
+  # Follow-up issues go through the validator wrapper, never gh directly.
+  - { action: shell, resource: "dev-ops/scripts/create-issue.sh*", effect: allow }
+  - { action: shell, resource: "gh issue create *", effect: deny }
 ---
 
 You are the builder agent. You are the single owner of taking one GitHub issue

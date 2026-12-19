@@ -1167,10 +1167,6 @@ Do not modify any code or files. Use the skills listed in the Skills section
 of .opencode/agents/planner.md; there is no user to ask, so put open
 questions in the plan and label the issue needs-info.
 
-If a follow-up issue must be filed, use the /create-github-issue command
-(see .opencode/commands/create-github-issue.md) rather than ad hoc
-gh issue create, so the body follows the agentic template and passes
-dev-ops/scripts/validate-issue-body.sh.
 EOF
 }
 
