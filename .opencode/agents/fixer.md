@@ -31,8 +31,6 @@ permissions:
   - { action: skill, resource: "playwright-e2e", effect: allow }
   - { action: skill, resource: "pr", effect: allow }
   - { action: skill, resource: "verify-and-stop", effect: allow }
-  - { action: skill, resource: "caveman", effect: allow }
-  - { action: skill, resource: "caveman-commit", effect: allow }
   # Worktrees live under /tmp/opencode (AGENTS.md).
   - { action: external_directory, resource: "/tmp/opencode/*", effect: allow }
   - { action: shell, resource: "cd *", effect: allow }
@@ -271,8 +269,6 @@ docs) always stay in normal prose.
 | `playwright-e2e` | A Playwright spec under `dev-ops/testing/` fails lint or typecheck, or needs updating for the fix. |
 | `pr` | The PR body needs updating after your changes; keep its Summary, Evidence and Merge Danger sections current. |
 | `verify-and-stop` | Final check that every blocker is resolved. |
-| `caveman` | Status lines and handoffs only. |
-| `caveman-commit` | Commit messages. You run `git commit` yourself; the skill only drafts the message. |
 
 ## Factory overrides for skills
 Skills are written for an interactive session with a user. In factory runs

@@ -166,7 +166,7 @@ builder	skill	tdd	allow
 builder	skill	lean-build	allow
 builder	skill	playwright-e2e	allow
 builder	skill	pr	allow
-builder	skill	caveman-commit	allow
+builder	skill	caveman-commit	deny
 builder	skill	code-review	deny
 builder	skill	caveman-review	deny
 builder	skill	caveman-compress	deny
@@ -185,6 +185,6 @@ planner	skill	domain-modeling	allow
 planner	skill	implement	deny
 planner	skill	caveman-commit	deny
 reviewer	skill	code-review	allow
-reviewer	skill	caveman	allow
+reviewer	skill	caveman	deny
 reviewer	skill	caveman-review	deny
 reviewer	skill	tdd	deny

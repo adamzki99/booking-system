@@ -19,7 +19,6 @@ permissions:
   # Skills this agent may load; the prompt says when to use each.
   - { action: skill, resource: "investigate-first", effect: allow }
   - { action: skill, resource: "domain-modeling", effect: allow }
-  - { action: skill, resource: "caveman", effect: allow }
   # Only edit: drafting follow-up issue bodies for /create-github-issue.
   # Worktrees live under /tmp/opencode (AGENTS.md).
   - { action: external_directory, resource: "/tmp/opencode/*", effect: allow }
@@ -178,7 +177,6 @@ Your permissions allow only these skills:
 |---|---|
 | `investigate-first` | The issue reports a bug. Trace it to a likely mechanism with read-only tools and put the evidence in the plan; do not propose a fix you cannot tie to evidence. Its "make no fix" rule matches your role. |
 | `domain-modeling` | The issue uses a domain term that is missing from or conflicts with `GLOSSARY.md`. Do not edit the glossary: list the term and the proposed definition under **Risks / open questions** so the builder can add it. |
-| `caveman` | Status lines and handoffs only. Plans and comments stay in normal prose. |
 
 There is no user in factory runs and the `question` tool is denied. Where a
 skill says to ask, put the question in the plan instead and label the issue

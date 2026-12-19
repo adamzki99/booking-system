@@ -33,8 +33,6 @@ permissions:
   - { action: skill, resource: "playwright-e2e", effect: allow }
   - { action: skill, resource: "pr", effect: allow }
   - { action: skill, resource: "verify-and-stop", effect: allow }
-  - { action: skill, resource: "caveman", effect: allow }
-  - { action: skill, resource: "caveman-commit", effect: allow }
   # Worktrees live under /tmp/opencode (AGENTS.md).
   - { action: external_directory, resource: "/tmp/opencode/*", effect: allow }
   - { action: shell, resource: "cd *", effect: allow }
@@ -410,8 +408,6 @@ docs) always stay in normal prose.
 | `playwright-e2e` | The change alters a user flow covered by, or worth covering in, `dev-ops/testing/tests/`. In factory runs, write or update the spec and run its lint and typecheck; the suite itself runs against QA outside the factory. |
 | `pr` | Writing the PR body (see section 6). |
 | `verify-and-stop` | Final check against the acceptance criteria before marking ready. |
-| `caveman` | Status lines and handoffs only. |
-| `caveman-commit` | Commit messages: Conventional Commits, intent only, `Closes #<n>` where relevant. You run `git commit` yourself; the skill only drafts the message. |
 
 ## Factory overrides for skills
 Skills are written for an interactive session with a user. In factory runs

@@ -411,6 +411,43 @@ def filter_plan_labels(labels, allowlist=PLAN_LABEL_ALLOWLIST):
     return kept, rejected
 
 
+ROLE_SKILLS = {
+    "plan": ["domain-modeling", "investigate-first"],
+    "build": ["implement", "surgical-patch", "verify-and-stop"],
+    "fix": ["diagnosing-bugs", "surgical-patch", "verify-and-stop"],
+}
+AREA_SKILLS = {
+    "backend": "tdd",
+    "frontend": "frontend-design",
+    "dev-ops": "lean-build",
+}
+
+
+def skills_for_role(role, areas=()):
+    """Return the small curated skill set for a factory role.
+
+    Area labels add at most one area skill, and the result is capped at five
+    so a factory session never loads the whole installed catalogue.
+    """
+    skills = list(ROLE_SKILLS.get(str(role), []))
+    for area in areas or []:
+        extra = AREA_SKILLS.get(str(area).strip())
+        if extra and extra not in skills:
+            skills.append(extra)
+    return skills[:5]
+
+
+def tail_lines(text, limit=200):
+    """Return at most the last ``limit`` lines of ``text``."""
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 200
+    if limit <= 0:
+        return ""
+    return "\n".join((text or "").splitlines()[-limit:])
+
+
 def latest_label_actor(timeline, label):
     """Return the actor of the most recent ``labeled`` event for ``label``.
 
@@ -1376,13 +1413,21 @@ def main(argv):
             "classify-gh|classify-git|should-retry|is-usage-filled|"
             "model-for-labels|claim-acquire|claim-release|emit|session-id|stream-error|"
             "classify-failure|error-fingerprint|trace-id|parse-tool-calls|export-trace|"
-            "trusted-logins|filter-plan-labels|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
+            "trusted-logins|filter-plan-labels|role-skills|tail-lines|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
             file=sys.stderr,
         )
         return 2
     cmd = argv[1]
     if cmd == "trusted-logins":
         print(",".join(sorted(trusted_logins_from_env())))
+        return 0
+    if cmd == "role-skills":
+        role = argv[2] if len(argv) > 2 else ""
+        print(" ".join(skills_for_role(role, argv[3:])))
+        return 0
+    if cmd == "tail-lines":
+        limit = argv[2] if len(argv) > 2 else "200"
+        sys.stdout.write(tail_lines(sys.stdin.read(), limit))
         return 0
     if cmd == "filter-plan-labels":
         path = argv[2] if len(argv) > 2 else "-"

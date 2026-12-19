@@ -18,7 +18,6 @@ permissions:
   - { action: read, resource: "*.env.example", effect: allow }
   # Skills this agent may load; the prompt says when to use each.
   - { action: skill, resource: "code-review", effect: allow }
-  - { action: skill, resource: "caveman", effect: allow }
   # Worktrees live under /tmp/opencode (AGENTS.md).
   - { action: external_directory, resource: "/tmp/opencode/*", effect: allow }
   - { action: shell, resource: "cd *", effect: allow }
@@ -176,6 +175,6 @@ End with a verdict: `APPROVE` (no blockers or majors) or `REQUEST_CHANGES`.
 
 ## Skills
 Your permissions allow only `code-review` (used as described in Method) and
-`caveman` (status lines only). Your report is read by the calling agent and
+Keep status lines terse. Your report is read by the calling agent and
 posted to the PR, so write it in normal prose, one short paragraph per
 finding.
