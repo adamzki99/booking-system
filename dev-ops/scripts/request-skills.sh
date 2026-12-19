@@ -120,7 +120,7 @@ sync_skills_mirror() {
         && diff -qr "$skill" "$MIRROR_SKILLS_DIR/$id" >/dev/null 2>&1; then
       continue
     fi
-    rm -rf "$MIRROR_SKILLS_DIR/$id"
+    rm -rf "${MIRROR_SKILLS_DIR:?}/${id:?}"
     cp -a "$skill" "$MIRROR_SKILLS_DIR/$id"
     log "mirrored '$id' to .agents/skills"
   done
