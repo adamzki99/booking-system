@@ -24,6 +24,7 @@ jobs:
       sidecar: ${{ steps.filter.outputs.sidecar }}
       monitoring: ${{ steps.filter.outputs.monitoring }}
       testing: ${{ steps.filter.outputs.testing }}
+      factory: ${{ steps.filter.outputs.factory }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +64,14 @@ jobs:
             testing:
               - 'dev-ops/testing/**'
               - '.github/workflows/testing-ci.yml'
+              - '.github/workflows/ci.yml'
+            factory:
+              - 'dev-ops/**'
+              - '.opencode/**'
+              - 'opencode.jsonc'
+              - 'AGENTS.md'
+              - 'projects/sauna/**'
+              - '**/Dockerfile'
               - '.github/workflows/ci.yml'
 
   backend:
@@ -131,6 +140,94 @@ jobs:
       - name: Check vendored skills are pinned and unmodified
         run: bash dev-ops/scripts/check-skill-integrity.sh
 
+  factory-ci:
+    name: factory-ci
+    needs: changes
+    if: needs.changes.outputs.factory == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".node-version"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          command -v shellcheck
+
+      - name: Validate opencode.jsonc and agent config
+        run: |
+          bash dev-ops/scripts/validate-opencode-config.sh
+          bash dev-ops/scripts/check-opencode-permissions.sh
+          bash dev-ops/scripts/check-skill-integrity.sh
+
+      - name: Install factory Python dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/factory-venv"
+          "$RUNNER_TEMP/factory-venv/bin/pip" install -r dev-ops/factory/requirements.txt pytest
+          echo "$RUNNER_TEMP/factory-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Factory validation
+        run: bash dev-ops/factory/validate.sh
+
+      - name: Run every dev-ops shell test
+        run: |
+          set -euo pipefail
+          mapfile -t tests < <(find dev-ops/scripts/tests -maxdepth 1 -name 'test-*.sh' | sort)
+          [[ ${#tests[@]} -gt 0 ]]
+          for test in "${tests[@]}"; do
+            echo "::group::${test}"
+            bash "$test"
+            echo "::endgroup::"
+          done
+
+      - name: Shellcheck changed shell scripts
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            range="origin/${BASE_REF}...HEAD"
+          else
+            range="HEAD^..HEAD"
+          fi
+          mapfile -t files < <(git diff --name-only "$range" -- dev-ops | grep '\.sh$' || true)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "no changed shell scripts"
+            exit 0
+          fi
+          printf 'shellcheck %s\n' "${files[@]}"
+          shellcheck -x --severity=warning "${files[@]}"
+
+      - name: Validate compose config
+        run: |
+          cp projects/sauna/.env.example projects/sauna/.env
+          docker compose -f projects/sauna/docker-compose.yml config -q
+
+      - name: Validate Caddyfile
+        run: |
+          docker run --rm -v "$PWD/projects/sauna/config/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+
+      - name: Build frontend, sidecar and testing images
+        run: |
+          docker build -t factory-frontend product/frontend-solid
+          docker build -t factory-sidecar projects/sauna/sidecar
+          docker build -t factory-testing dev-ops/testing
+
   ci-gate:
     name: ci-gate
     if: always()
@@ -145,6 +242,7 @@ jobs:
       - semgrep
       - format
       - opencode-config
+      - factory-ci
     runs-on: ubuntu-latest
     steps:
       - name: Aggregate results
