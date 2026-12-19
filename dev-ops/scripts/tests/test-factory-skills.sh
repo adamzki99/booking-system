@@ -35,6 +35,14 @@ grep -q 'prompt_skills plan' "$TICK" && pass "plan prompt uses curated skills" |
 grep -q 'prompt_skills build' "$TICK" && pass "build prompt uses curated skills" || fail "build prompt does not use curated skills"
 grep -q 'prompt_skills fix' "$TICK" && pass "fix prompt uses curated skills" || fail "fix prompt does not use curated skills"
 
+for prompt in build_prompt fix_prompt; do
+  if sed -n "/^$prompt()/,/^}/p" "$TICK" | grep -q 'No human is available'; then
+    pass "$prompt states that no human is available"
+  else
+    fail "$prompt is missing the no-human rule"
+  fi
+done
+
 seq 1 5000 > /tmp/factory-skills-5000.txt
 lines="$(python3 "$FACTORY_PY" tail-lines 200 < /tmp/factory-skills-5000.txt | awk 'END{print NR}')"
 rm -f /tmp/factory-skills-5000.txt
