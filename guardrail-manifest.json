@@ -1,25 +1,25 @@
 {
-  "approved_at": "2026-12-19T13:14:00Z",
-  "approved_commit": "35110b97b86860e44c62c8029546964593d62669",
+  "approved_at": "2026-12-19T13:28:25Z",
+  "approved_commit": "3ae908fafb71e3b1314b2635a281361fe6d584ba",
   "entries": [
     {
       "mode": "100644",
-      "oid": "153ae8072c817423c131d43b05d1f6b58ff2acf0",
+      "oid": "ce9161ff3bcfa6e9f026b3ca72efe3e1c6cb0300",
       "path": ".opencode/agents/builder.md"
     },
     {
       "mode": "100644",
-      "oid": "266204e457b8f6a5c2ce4f918df02e82be8c992c",
+      "oid": "625fd217ba490c2d2698ede8197300eec4b8d413",
       "path": ".opencode/agents/fixer.md"
     },
     {
       "mode": "100644",
-      "oid": "234bc215b894f695862c437dbcba03b488cdbf96",
+      "oid": "89490e6a0ef791a7a5e2d9954060242a8c84cb05",
       "path": ".opencode/agents/planner.md"
     },
     {
       "mode": "100644",
-      "oid": "a8067bd7e37015af50acad92d207a12fcc7db63a",
+      "oid": "374d150be94f85eff855508d51b8ef34a7c6cd0a",
       "path": ".opencode/agents/reviewer.md"
     },
     {
@@ -41,36 +41,6 @@
       "mode": "100644",
       "oid": "7417cfb104e1c5bf318953ea746f5b9ab06f5d05",
       "path": ".opencode/commands/test-backend.md"
-    },
-    {
-      "mode": "100644",
-      "oid": "940064d8f7d0e1c7a0c55a26c711595ba5b0ae93",
-      "path": ".opencode/skills/caveman-commit/.source"
-    },
-    {
-      "mode": "100644",
-      "oid": "d04315ada268cd40e79fbaa1bbc7218958cbb652",
-      "path": ".opencode/skills/caveman-commit/README.md"
-    },
-    {
-      "mode": "100644",
-      "oid": "dbad5bf41e785b39825baedbc53677e1cf19d837",
-      "path": ".opencode/skills/caveman-commit/SKILL.md"
-    },
-    {
-      "mode": "100644",
-      "oid": "dadb850f8e5c2938521ff4106bda06695a79ddb9",
-      "path": ".opencode/skills/caveman-review/.source"
-    },
-    {
-      "mode": "100644",
-      "oid": "bef840f80fb8d4687ee9d7e6ce8886390295248e",
-      "path": ".opencode/skills/caveman-review/README.md"
-    },
-    {
-      "mode": "100644",
-      "oid": "120cb21c41343c5e11de782a08ae63ce014c9429",
-      "path": ".opencode/skills/caveman-review/SKILL.md"
     },
     {
       "mode": "100644",
