@@ -18,6 +18,7 @@ APPROVED_LABEL="owner approved"
 PLAN_MARKER='<!-- factory:plan -->'
 BUILD_MARKER='<!-- factory:build -->'
 BLOCKED_LABEL="factory-blocked"
+OWNER_REVIEW_LABEL="needs-owner-review"
 DRY_RUN=0
 RECONCILE_IN_DRY_RUN=0
 TICK_RC=0
@@ -87,6 +88,9 @@ TELEMETRY_ERRORS=0
 RUNS_PLAN_OK=0; RUNS_PLAN_FAILED=0; RUNS_PLAN_SKIPPED=0
 RUNS_BUILD_OK=0; RUNS_BUILD_FAILED=0; RUNS_BUILD_SKIPPED=0
 RUNS_FIX_OK=0; RUNS_FIX_FAILED=0; RUNS_FIX_SKIPPED=0
+# Fallback level of the last finished session (primary|backup|free), read by
+# the post-session merge orchestration.
+FACTORY_LAST_RUN_FALLBACK_LEVEL=""
 
 usage() {
   cat <<'USAGE'
@@ -759,6 +763,83 @@ open_factory_pr_for_issue() {
   printf '%s\n' "$GH_OUT"
 }
 
+# The orchestrator, not the agent, decides whether factory work is merged.
+# Primary-model work is armed for squash auto-merge once ci-gate passes.
+# Fallback-model work is never auto-merged: it gets the owner-review label.
+ensure_owner_review_label() {
+  gh_run_capture "owner_review_label" gh label create "$OWNER_REVIEW_LABEL" \
+    --description "Factory work from a fallback model; owner review required" \
+    --color "fbca04" --force >/dev/null 2>&1 || true
+}
+
+post_build_marker() { # $1 issue, $2 PR number, $3 head SHA
+  local body
+  body="$BUILD_MARKER
+Built in PR #$2 (head $3); the orchestrator armed squash auto-merge."
+  if ! gh_run_capture "build_marker" gh issue comment "$1" --body "$body"; then
+    log "could not post build marker on #$1"
+    return 1
+  fi
+}
+
+orchestrate_session_merge() { # $1 kind, $2 issue, $3 PR, $4 model
+  local kind="$1" issue="$2" pr="$3" model="$4"
+  local sha="" same_repo="" state="" owner="" head_owner="" cross=""
+  if [[ -z "$pr" ]]; then
+    log "no PR found for #$issue after $kind session; no merge action"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="" model="$model" head_sha="" auto_merge="off" reason="no-pr"
+    return 1
+  fi
+  if ! gh_run_capture "merge_pr_view" gh pr view "$pr" --json state,headRefOid,isCrossRepository,headRepositoryOwner; then
+    log "could not read PR #$pr after $kind session; no merge action"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="" auto_merge="off" reason="pr-unavailable"
+    return 1
+  fi
+  read -r state sha cross head_owner < <(printf '%s' "$GH_OUT" | python3 -c '
+import json, sys
+pr = json.load(sys.stdin)
+print(
+    pr.get("state") or "OPEN",
+    pr.get("headRefOid") or "-",
+    str(pr.get("isCrossRepository")).lower(),
+    ((pr.get("headRepositoryOwner") or {}).get("login") or "-"),
+)
+')
+  if ! gh_run_capture "merge_repo_owner" gh repo view --json owner --jq .owner.login; then
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="owner-unavailable"
+    return 1
+  fi
+  owner="$GH_OUT"
+  if [[ "$cross" == "true" || "$head_owner" != "$owner" ]]; then
+    log "PR #$pr is not same-repository; refusing merge"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="untrusted-pr"
+    return 1
+  fi
+  if [[ "$state" == "MERGED" || "$state" == "CLOSED" ]]; then
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="pr-$(printf '%s' "$state" | tr '[:upper:]' '[:lower:]')"
+    return 0
+  fi
+  if [[ "$FACTORY_LAST_RUN_FALLBACK_LEVEL" != "primary" ]]; then
+    ensure_owner_review_label
+    if ! gh_run_capture "owner_review_label_pr" gh pr edit "$pr" --add-label "$OWNER_REVIEW_LABEL"; then
+      log "could not add $OWNER_REVIEW_LABEL to PR #$pr"
+    fi
+    log "fallback-model work on PR #$pr; not auto-merging (owner review required)"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="fallback-model"
+    return 0
+  fi
+  if ! gh_run_capture "auto_merge" gh pr merge "$pr" --squash --auto --match-head-commit "$sha"; then
+    log "could not arm auto-merge on PR #$pr"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="failed" reason="merge-command-failed"
+    return 1
+  fi
+  log "armed squash auto-merge on PR #$pr at $sha"
+  emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="on" reason="primary-model"
+  if [[ "$kind" == "build" ]]; then
+    post_build_marker "$issue" "$pr" "$sha" || true
+  fi
+}
+
 model_for_labels() {
   python3 "$SCRIPT_DIR/lib/factory.py" model-for-labels "$MODELS_CONFIG" "$@"
 }
@@ -988,16 +1069,13 @@ conflict):
    Then verify all required checks passed, acceptance criteria met, no
    blockers/unrelated changes, reviewer APPROVE, PR mergeable, no conflicts.
    If all pass, mark the PR ready (gh pr ready) and record the PR state
-   (gh pr view --json state,mergedAt). Do not merge: gh pr merge is denied.
-   If blocked, do not bypass; report the blocking condition and leave the PR
-   in draft for human intervention.
+   (gh pr view --json state,mergedAt). Do not merge: the orchestrator decides
+   after this session. If blocked, do not bypass; report the blocking
+   condition and leave the PR in draft for human intervention.
 10. Retain the worktree and report its path. Do not remove the worktree or
-     branch; the PR is merged after this session.
-11. Only if gh pr view --json state shows MERGED, post one comment on the
-     issue summarizing what was merged. Otherwise post nothing with this
-     marker. The comment body must start with this exact marker line:
-
-$BUILD_MARKER
+     branch; the orchestrator handles the PR after this session.
+11. Report the PR number, head SHA, and final check status. Do not post a
+     build marker; the orchestrator posts it when it arms auto-merge.
 EOF
 }
 
@@ -1029,8 +1107,8 @@ not reported here.)
    the PR and stop rather than guessing.
 6. Push fixes to the PR branch. Watch CI: gh pr checks $1 --watch. Wait for
    ALL required checks and security analyses (Backend CI, Security, Semgrep)
-   to complete and pass. Do not merge at any point: gh pr merge is denied
-   for factory agents.
+   to complete and pass. Do not merge: the orchestrator decides after this
+   session.
 7. CI remediation retry limit: 3 cycles. Never disable tests, weaken quality
    gates, modify CI config to bypass failures, or make unrelated changes.
 8. Readiness: verify required checks, acceptance criteria, no blockers, reviews/
@@ -1047,11 +1125,8 @@ not reported here.)
 
 $4
 
-If the PR was merged, also ensure issue #$2 has a comment starting with:
-
-$BUILD_MARKER
-
-summarizing what was merged (add it if missing).
+Report the PR number, head SHA, and final check status. The orchestrator
+handles merging and the issue build marker.
 EOF
 }
 
@@ -1316,6 +1391,7 @@ start_session() { # $1 kind, $2 issue_id, $3 pr_number, $4 title, $5 model, $6 b
     chmod 600 "$logfile" 2>/dev/null || true
   fi
   local run_id attempt=1 fallback_level="primary" trace_id
+  FACTORY_LAST_RUN_FALLBACK_LEVEL="primary"
   run_id="$(python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null || echo "${TICK_ID}-${kind}-${ref}")"
   trace_id="$(python3 "$SCRIPT_DIR/lib/factory.py" trace-id 2>/dev/null || python3 -c 'import uuid;print(uuid.uuid4().hex)')"
   local agent_ver
@@ -1440,6 +1516,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           local bout bstatus=0
           log "retrying #$ref with backup model: $backup"
           fallback_level="backup"
+          FACTORY_LAST_RUN_FALLBACK_LEVEL="$fallback_level"
           run_id="$(python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null || echo "${TICK_ID}-${kind}-${ref}-backup")"
           agent_ver="$(agent_version "$agent")"
           pv="$(prompt_version "$kind" "$ref")"
@@ -1552,6 +1629,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
         if [[ "$model" != "$FREE_MODEL" && "$backup" != "$FREE_MODEL" ]]; then
           log "retrying #$ref with free model: $FREE_MODEL"
           fallback_level="free"
+          FACTORY_LAST_RUN_FALLBACK_LEVEL="$fallback_level"
           run_id="$(python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null || echo "${TICK_ID}-${kind}-${ref}-free")"
           agent_ver="$(agent_version "$agent")"
           pv="$(prompt_version "$kind" "$ref")"
@@ -2071,7 +2149,7 @@ print(("true" if trusted else "false") + "\t" + (pr.get("headRefOid") or ""))
 
 Context (issue/PR body and trusted comments):
 $fix_context" "${tier_label:-default}" "${area_labels:-}"; then
-        :
+        orchestrate_session_merge "fix" "$issue_number" "$pr_number" "$model" || fix_failures=$((fix_failures + 1))
       else
         fix_failures=$((fix_failures + 1))
       fi
@@ -2237,10 +2315,15 @@ if [[ -n "$build_issue" ]]; then
         TICK_RC=1
       else
         emit_event issue.assigned issue_id="$build_issue" kind="build" agent_id="builder"
-        start_session "build" "$build_issue" "" "factory: build issue #$build_issue" "$model" "$backup_model" "$build_base_prompt
+        if start_session "build" "$build_issue" "" "factory: build issue #$build_issue" "$model" "$backup_model" "$build_base_prompt
 
 Context (issue body and trusted comments):
-$build_context" "${tier_label:-default}" "${area_labels:-}" || TICK_RC=1
+$build_context" "${tier_label:-default}" "${area_labels:-}"; then
+          build_pr="$(open_factory_pr_for_issue "$build_issue" 2>/dev/null || true)"
+          orchestrate_session_merge "build" "$build_issue" "$build_pr" "$model" || TICK_RC=1
+        else
+          TICK_RC=1
+        fi
         release_claim "$build_claim"
       fi
     fi
