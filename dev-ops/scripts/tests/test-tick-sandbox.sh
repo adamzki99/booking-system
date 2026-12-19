@@ -5,7 +5,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 TICK="$SCRIPT_DIR/../../factory/tick.sh"
 PASS=0; FAIL=0
 fail() { echo "FAIL: $*" >&2; FAIL=$((FAIL + 1)); }

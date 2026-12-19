@@ -165,6 +165,7 @@ set +e
 (
   set -e
   set -a
+  # shellcheck source=/dev/null
   source "$env_file"
   set +a
   [[ "$FACTORY_GITHUB_APP_ID" == 123456 ]]
