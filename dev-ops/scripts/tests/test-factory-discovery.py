@@ -110,7 +110,32 @@ def test_build_discovery_keeps_only_trusted_authors(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["2", "3"]
-    assert "number,createdAt,author" in gh_log
+    assert "number,createdAt,author,labels" in gh_log
+
+
+def test_build_discovery_sorts_priority_high_before_age(tmp_path):
+    data = {
+        "issues": [
+            {
+                "number": 1,
+                "createdAt": "2026-01-01",
+                "author": {"login": "owner"},
+                "labels": [],
+            },
+            {
+                "number": 2,
+                "createdAt": "2026-12-01",
+                "author": {"login": "owner"},
+                "labels": [{"name": "priority/high"}],
+            },
+        ],
+        "timeline": OWNER_APPROVAL,
+    }
+
+    result, gh_log = run_discovery(tmp_path, "discover_build_candidates.py", data)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["2", "1"]
 
 
 def test_build_discovery_accepts_owner_applied_approval(tmp_path):
