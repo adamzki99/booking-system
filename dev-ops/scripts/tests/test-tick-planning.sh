@@ -394,6 +394,9 @@ cat > "$tmp/priority-high.json" <<'JSON'
     {"number": 1, "createdAt": "2026-01-01", "author": {"login": "owner"}, "labels": [{"name": "owner approved"}]},
     {"number": 2, "createdAt": "2026-12-01", "author": {"login": "owner"}, "labels": [{"name": "owner approved"}, {"name": "priority/high"}]}
   ],
+  "timeline": [
+    {"event": "labeled", "label": {"name": "owner approved"}, "actor": {"login": "owner"}}
+  ],
   "prs": []
 }
 JSON

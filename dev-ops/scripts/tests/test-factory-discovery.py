@@ -128,7 +128,8 @@ def test_build_discovery_sorts_priority_high_before_age(tmp_path):
                 "author": {"login": "owner"},
                 "labels": [{"name": "priority/high"}],
             },
-        ]
+        ],
+        "timeline": OWNER_APPROVAL,
     }
 
     result, gh_log = run_discovery(tmp_path, "discover_build_candidates.py", data)
