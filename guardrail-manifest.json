@@ -1,11 +1,56 @@
 {
-  "approved_at": "2026-12-19T14:19:31Z",
-  "approved_commit": "631d92fced57d1a08fd0d4b273d0fa59b2b9c360",
+  "approved_at": "2027-01-02T15:49:25Z",
+  "approved_commit": "e445c3e2d9ad7bb880980722dd0cdadd529e7fe4",
   "entries": [
+    {
+      "mode": "100644",
+      "oid": "79efe70d8c1e7c62b00c3b3f632825de673a8d29",
+      "path": ".opencode/agents/accessibility-tester.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "ff7ed1fb87e589ca4c7fe0b85efcc2610897b0f2",
+      "path": ".opencode/agents/api-designer.md"
+    },
     {
       "mode": "100644",
       "oid": "029eaecc20a543355949f67ce4179b63390dd9ed",
       "path": ".opencode/agents/builder.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "028c45f5d3dc98c5a94513bb6d738044605e71bf",
+      "path": ".opencode/agents/code-reviewer.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "cb4afa89f45270a2cc46660ed16d355989c8f47b",
+      "path": ".opencode/agents/context-manager.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "be6a527ef09cbe8dc09797a58a4f1a7688869f9e",
+      "path": ".opencode/agents/debugger.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "6dc053258abffb2830f8a32bb9555b62444039d5",
+      "path": ".opencode/agents/dependency-manager.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "d0d8ece3f79bcebbbc41b08a876bc0e288f47500",
+      "path": ".opencode/agents/devops-engineer.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "b7e6f756dfa74194e57d6355e780bfdc9ebc8494",
+      "path": ".opencode/agents/docker-expert.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "a64ecb4f41ff3e3e26188b8d178ba9456e48b66a",
+      "path": ".opencode/agents/documentation-engineer.md"
     },
     {
       "mode": "100644",
@@ -14,13 +59,48 @@
     },
     {
       "mode": "100644",
+      "oid": "ef1050a7e31abc7e759f0f41fbaaafb52bd9512e",
+      "path": ".opencode/agents/golang-pro.md"
+    },
+    {
+      "mode": "100644",
       "oid": "d8160c4c7b4468bf960123f81640f9d1ff3e8474",
       "path": ".opencode/agents/planner.md"
     },
     {
       "mode": "100644",
+      "oid": "0efa5906aa7442e17bd21e2f8a0a05d6c92dd8a2",
+      "path": ".opencode/agents/postgres-pro.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "2f66da3d2325c216a6945da4b94b1e7882129254",
+      "path": ".opencode/agents/prompt-engineer.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "f878f56e59ac525327612db8575ee91259e46e6e",
+      "path": ".opencode/agents/refactoring-specialist.md"
+    },
+    {
+      "mode": "100644",
       "oid": "374d150be94f85eff855508d51b8ef34a7c6cd0a",
       "path": ".opencode/agents/reviewer.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "0b8752f1efeab3563f0d2d567f60382a5c0bb97a",
+      "path": ".opencode/agents/test-automator.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "c67c3f7fa6b2ea1f4b8c922d24b91cbff2486f19",
+      "path": ".opencode/agents/typescript-pro.md"
+    },
+    {
+      "mode": "100644",
+      "oid": "d441adb87e14e4896f902cd8da99659db3ffde88",
+      "path": ".opencode/agents/workflow-orchestrator.md"
     },
     {
       "mode": "100644",
@@ -439,7 +519,7 @@
     },
     {
       "mode": "100644",
-      "oid": "7510ba93ce5c191e1b041b96735b471b230df225",
+      "oid": "20130f5143a15a813f9605f76a8173d91fd72064",
       "path": "AGENTS.md"
     },
     {
