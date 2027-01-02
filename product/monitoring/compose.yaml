@@ -2,7 +2,7 @@ name: ${MONITORING_PROJECT:?set MONITORING_PROJECT in .env}-monitoring
 
 services:
   check-env:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command:
       - sh
       - -ec
@@ -34,7 +34,7 @@ services:
       - monitoring-net
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.10.4.207
+    image: clickhouse/clickhouse-server:26.11.22.26
     restart: unless-stopped
     depends_on:
       check-env:
@@ -68,7 +68,7 @@ services:
       - monitoring-net
 
   clickhouse-init:
-    image: clickhouse/clickhouse-server:26.10.4.207
+    image: clickhouse/clickhouse-server:26.11.22.26
     restart: "no"
     depends_on:
       clickhouse:
@@ -90,7 +90,7 @@ services:
       - monitoring-net
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.165.0
+    image: otel/opentelemetry-collector-contrib:0.167.0
     restart: unless-stopped
     depends_on:
       check-env:
@@ -127,7 +127,7 @@ services:
           - otel-collector
 
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     restart: unless-stopped
     depends_on:
       check-env:
@@ -162,7 +162,7 @@ services:
       - monitoring-net
 
   grafana:
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.4.0
     restart: unless-stopped
     depends_on:
       check-env:
