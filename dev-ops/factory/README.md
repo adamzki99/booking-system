@@ -293,7 +293,7 @@ tick.sh --help
 | `FACTORY_ID`                                         | `factory-1`                                            | `factory_id` field on every event; one scheduler host = one factory id.                                                                                                                          |
 | `FACTORY_METRICS_DIR`                                | `${XDG_STATE_HOME:-~/.local/state}/factory/metrics`    | Directory for the atomic `factory_tick.prom` Prometheus textfile (written each tick in the EXIT trap).                                                                                           |
 | `FACTORY_SESSION_LOG_DIR`                            | `/tmp/opencode`                                        | Session logs and prompt temp files.                                                                                                                                                              |
-| `FACTORY_LOG_SESSION_OUTPUT`                         | `tail`                                                 | `tail` retains last 16 KiB in failure events and writes session logs; `metadata` suppresses retained output.                                                                                     |
+| `FACTORY_LOG_SESSION_OUTPUT`                         | `metadata`                                             | `metadata` (default) suppresses retained output in shipped events; `tail` retains the last 16 KiB in failure events and writes session logs.                                                     |
 | `FACTORY_PRESERVE_SESSION_LOGS`                      | `on-failure`                                           | `on-failure` (delete on success), `always`, `never`.                                                                                                                                             |
 | `FACTORY_CONTAINER_MODE`                             | `1`                                                    | `1` requires the bwrap sandbox; missing runtime fails the tick. `0` opts out for local development only.                                                                                         |
 | `FACTORY_SANDBOX_RUNTIME`                            | `bwrap`                                                | Sandbox runtime executable.                                                                                                                                                                      |
@@ -337,6 +337,13 @@ distinct run (new `run_id`) and reports its own `session_id`.
 - **Guardrail attestation gate:** `tick.sh` starts no session when the guardrail
   files in `origin/main` do not match the owner-approved manifest on
   `factory-guardrail-approved` (see below).
+
+## Orchestration decision
+
+The evaluation of moving factory orchestration to Temporal is recorded in
+[`../docs/adr/0001-factory-orchestration-temporal.md`](../docs/adr/0001-factory-orchestration-temporal.md).
+The current decision is to keep the tick and run a bounded spike before any
+migration.
 
 ## Guardrail attestation gate
 
@@ -478,8 +485,8 @@ lock-skipped tick emits events but leaves the metrics file unchanged, so it
 cannot overwrite or advance the active tick's results.
 
 Events never contain raw session output, regardless of
-`FACTORY_LOG_SESSION_OUTPUT`. The 16 KiB tail is kept only in the local
-session log file. See `EVENTS.md` for `failure_reason` and
+`FACTORY_LOG_SESSION_OUTPUT`. With `tail`, the 16 KiB tail is kept only in the
+local session log file; the default `metadata` keeps neither. See `EVENTS.md` for `failure_reason` and
 `error_fingerprint` (sha256 of the normalised last error line, first 12 hex
 chars).
 
