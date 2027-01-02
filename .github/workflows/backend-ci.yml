@@ -72,6 +72,9 @@ jobs:
       - name: Build
         run: go build ./cmd/server
 
+      - name: Shared area checks
+        run: bash "$GITHUB_WORKSPACE/dev-ops/scripts/check.sh" backend
+
   docker:
     name: Docker build smoke test
     concurrency:

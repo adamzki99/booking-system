@@ -132,26 +132,46 @@ them to the backend as `service.version` and `deployment.environment`.
 Kept with their current names, now typed: `tick_start`, `tick_end`,
 `tick_result`, `tick_interrupted`, `lock_skipped`, `gh_op_retry`,
 `gh_op_failed`, `claim_conflict`, `guardrail_ok`, `guardrail_drift`,
+`factory_config_ok`, `factory_config_missing`,
 `usage_filled`, `backup_retry`, `free_retry`, `marker_skip`,
-`empty_pr_closed`, `nothing_to_do`, `discovery_failed`, `fix_discovery_error`,
+`empty_pr_closed`, `pr_blocked`, `nothing_to_do`, `discovery_failed`,
+`fix_discovery_error`,
 `build_discovery_error`, `project_priority_fallback`, `plan_skipped`,
 `fix_selected`, `build_selected`, `plan_selected`, `container_mode`,
 `sandbox_unavailable`,
 `git_fetch_failed`, `dirty_worktree_skipped_reset`, `factory.queue`,
-`reconcile_failed`.
+`reconcile_failed`, `main_broken`, `main_healthy`, `build_paused`.
 
 Guardrail attestation events carry `approved_ref` and `manifest_path`.
 `guardrail_ok` is emitted when `origin/main` matches the approved manifest.
 `guardrail_drift` carries `reason` (`approved_ref_fetch_failed`,
 `manifest_missing`, `manifest_unreadable`, `manifest_invalid`,
-`current_unreadable`, or `manifest_mismatch`) and may include `detail` with a
-short changed-path summary.
+`current_unreadable`, `manifest_mismatch`, or `factory_config_drift`) and may
+include `detail` with a short changed-path summary. `factory_config_ok` and
+`factory_config_missing` report whether the owner-moved `factory-config` tag was
+available. Every event carries `factory_sha`, the commit of that tag (or
+`origin/main` when it is missing).
+
+Run events carry token, cost, tool, skill and file fields (`input_tokens`,
+`output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+`cost_usd`, `tool_calls`, `skills_loaded`, `files_changed`) plus the short
+aliases `tokens_in`, `tokens_out`, `cost` and `pr`. `factory.py session-usage
+<logfile>` prints the same summary for a recorded stream.
+
+Every event carries `trace_id`, the single trace for the tick, so JSONL logs
+join the exported spans. The `factory.tick` root span is exported at exit and
+each session span (`factory.plan`, `factory.build`, `factory.fix`) is its
+child.
 
 `factory.queue` is emitted once per tick (also in dry-run) with integer counts:
 `infant` (open, no labels), `planned` (has plan marker, not approved),
 `approved_waiting` (approved, no factory PR), `in_pr` (open factory PR),
 `blocked_pr` (open factory PR that discovery would consider for fixing),
 `needs_info` (omitted when no such label exists in the label taxonomy).
+
+`pr_blocked` is emitted when a PR's fix attempt budget is exhausted and the
+orchestrator applies the `factory-blocked` label. It carries `pr`, `issue`,
+`head_sha` and `attempts` (int).
 
 `sandbox_unavailable` is emitted when `FACTORY_CONTAINER_MODE=1` but the
 sandbox cannot be used. `reason` is `runtime-missing` or
@@ -223,6 +243,7 @@ with one warning line to stderr per failure, and surfaced on the final
 `fix_selected`, `gh_op_failed`, `gh_op_retry`, `git_fetch_failed`,
 `guardrail_drift`, `guardrail_ok`, `issue.assigned`, `issue.detected`,
 `lock_skipped`, `marker_skip`, `nothing_to_do`, `plan_selected`,
+`pr_blocked`,
 `plan_skipped`, `project_priority_fallback`, `reconcile_failed`,
 `sandbox_unavailable`,
 `tick_end`, `tick_interrupted`, `tick_result`, `tick_start`.

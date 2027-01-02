@@ -34,5 +34,8 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/dev-ops/scripts/go-test-report.sh" "$RUNNER_TEMP/go-test.json"
 
+      - name: Shared area checks
+        run: bash "$GITHUB_WORKSPACE/dev-ops/scripts/check.sh" sidecar
+
       - name: Docker build smoke test
         run: docker build -f Dockerfile .

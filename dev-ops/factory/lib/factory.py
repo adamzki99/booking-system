@@ -34,6 +34,7 @@ _INT_FIELDS = {
     "steps",
     "telemetry_errors",
     "fix_failures",
+    "attempts",
     # reconcile/queue/deploy outcome fields
     "commits",
     "additions",
@@ -75,7 +76,7 @@ def validate_models(config):
         raise ValueError("models config must contain non-empty 'labels' mapping")
     if "default" not in labels:
         raise ValueError("models config must define a 'default' entry")
-    allowed_entry = {"model", "backup_model", "backup"}
+    allowed_entry = {"model", "backup_model", "backup", "family"}
     for name, cfg in labels.items():
         if not isinstance(name, str) or not name.strip():
             raise ValueError("label names must be non-empty strings")
@@ -118,6 +119,152 @@ def model_for_labels(entries, have):
         default = (entries or {}).get("default") or {}
         backup = default.get("backup_model") or default.get("backup") or ""
     return model, backup, tier_label
+
+
+def model_family(entries, model):
+    """Return the configured family for a model, or an empty string."""
+    target = normalize_model(model)
+    if not target:
+        return ""
+    for cfg in (entries or {}).values():
+        if not isinstance(cfg, dict):
+            continue
+        candidates = {
+            normalize_model(cfg.get("model")),
+            normalize_model(cfg.get("backup_model") or cfg.get("backup")),
+        }
+        if target in candidates:
+            return str(cfg.get("family") or "")
+    return ""
+
+
+def review_model(entries):
+    """Return the configured independent reviewer model."""
+    cfg = (entries or {}).get("review-task") or {}
+    return cfg.get("model") or "" if isinstance(cfg, dict) else ""
+
+
+def can_review(entries, builder_model):
+    """Decide whether an independent review may run.
+
+    Returns (allowed, reason, reviewer_model). The reviewer must be configured
+    and come from a different model family than the builder.
+    """
+    reviewer = review_model(entries)
+    if not reviewer:
+        return False, "no-review-model", reviewer
+    builder_family = model_family(entries, builder_model)
+    reviewer_family = model_family(entries, reviewer)
+    if not builder_family or not reviewer_family:
+        return False, "unknown-family", reviewer
+    if builder_family == reviewer_family:
+        return False, f"same-family:{builder_family}", reviewer
+    return True, "", reviewer
+
+
+def owner_review_required(labels=(), files=()):
+    """Return why the factory must not merge, or an empty string.
+
+    Heavy work and changes to authentication, the event store or the factory
+    itself always need the owner.
+    """
+    if "heavy-build-task" in set(labels or []):
+        return "heavy-build-task"
+    for path in files or []:
+        if str(path).startswith((
+            "product/backend/internal/auth/",
+            "product/backend/internal/eventstore/",
+            "dev-ops/factory/",
+        )):
+            return str(path)
+    return ""
+
+
+def review_marker(sha):
+    """Marker keyed by head SHA, so a new push triggers a new review."""
+    return f"factory:review:{sha}"
+
+
+def review_allows_merge(verdict):
+    return str(verdict or "").strip().upper() == "APPROVE"
+
+
+TIER_ORDER = ("trivial-task", "light-build-task", "standard-build-task", "heavy-build-task")
+_TIER_RANK = {name: rank for rank, name in enumerate(TIER_ORDER)}
+_STANDARD_PATHS = (
+    "product/backend/migrations/",
+    "product/backend/internal/auth/",
+    "product/backend/internal/eventstore/",
+)
+_HEAVY_PATHS = (
+    "product/backend/internal/eventstore/",
+    "product/backend/internal/projection/",
+    "product/backend/internal/command/",
+    "dev-ops/factory/",
+)
+
+
+def configured_models(entries):
+    """Return every model and backup model configured in models.yaml."""
+    models = []
+    for cfg in (entries or {}).values():
+        if not isinstance(cfg, dict):
+            continue
+        for key in ("model", "backup_model", "backup"):
+            value = cfg.get(key)
+            if isinstance(value, str) and value.strip():
+                models.append(normalize_model(value.strip()))
+    return models
+
+
+def validate_model_ids(entries, available):
+    """Return configured model IDs missing from the provider's model list."""
+    names = set()
+    for item in available or []:
+        first = str(item).strip().split()[0] if str(item).strip() else ""
+        if first:
+            names.add(normalize_model(first))
+    missing = []
+    for model in configured_models(entries):
+        if model not in names and model.split("#", 1)[0] not in names:
+            missing.append(model)
+    return sorted(set(missing))
+
+
+def tier_floor(tier, paths=()):
+    """Raise a complexity tier based on the paths a change touches.
+
+    Migrations, auth and the event store need at least a standard model;
+    event store, projections, commands and factory code need the strongest.
+    """
+    current = tier if tier in _TIER_RANK else "light-build-task"
+    floor = current
+    for path in paths or []:
+        value = str(path)
+        if value.startswith(_HEAVY_PATHS):
+            floor = "heavy-build-task"
+        elif value.startswith(_STANDARD_PATHS):
+            if _TIER_RANK[floor] < _TIER_RANK["standard-build-task"]:
+                floor = "standard-build-task"
+    return floor
+
+
+def model_for_fix(entries, labels, reasons):
+    """Return (model, backup, tier) for a fix session.
+
+    Ordinary CI fixes use the mid-tier fix-task entry; a changes-requested fix
+    keeps the issue's own tier because it may be a risky change.
+    """
+    reason_set = {str(r).strip() for r in (reasons or [])}
+    if "changes-requested" in reason_set:
+        return model_for_labels(entries, labels)
+    cfg = (entries or {}).get("fix-task")
+    if isinstance(cfg, dict) and cfg.get("model"):
+        backup = cfg.get("backup_model") or cfg.get("backup") or ""
+        if not backup:
+            backup = ((entries or {}).get("default") or {}).get("backup_model") or ""
+        return cfg["model"], backup, "fix-task"
+    return model_for_labels(entries, labels)
 
 
 def classify_gh_error(text):
@@ -288,6 +435,7 @@ def make_event(event, tick_id, dry_run, on_usage_filled, env, host,
     obj["dry_run"] = bool(dry_run)
     obj["on_usage_filled"] = on_usage_filled
     obj["event"] = event
+    obj["factory_sha"] = fields.pop("factory_sha", None) or os.environ.get("FACTORY_SHA", "")
     if repo:
         obj["repo"] = repo
     for k, v in fields.items():
@@ -377,6 +525,108 @@ def filter_trusted_issues(issues, trusted):
     ]
 
 
+PLAN_LABEL_ALLOWLIST = (
+    "heavy-build-task",
+    "standard-build-task",
+    "light-build-task",
+    "trivial-task",
+    "backend",
+    "frontend",
+    "dev-ops",
+)
+
+
+def filter_plan_labels(labels, allowlist=PLAN_LABEL_ALLOWLIST):
+    """Split planner-proposed labels into (kept, rejected).
+
+    The planner writes labels to a file instead of editing the issue. The
+    orchestrator applies only the allowlisted ones, so ``owner approved`` and
+    any unknown label can never be applied by an agent.
+    """
+    allowed = set(allowlist)
+    kept, rejected = [], []
+    for label in labels or []:
+        name = str(label).strip()
+        if not name:
+            continue
+        if name in allowed:
+            if name not in kept:
+                kept.append(name)
+        elif name not in rejected:
+            rejected.append(name)
+    return kept, rejected
+
+
+ROLE_SKILLS = {
+    "plan": ["domain-modeling", "investigate-first", "factory-code-review"],
+    "build": ["factory-tdd", "factory-pr", "surgical-patch", "verify-and-stop"],
+    "fix": ["factory-diagnosing-bugs", "surgical-patch", "verify-and-stop"],
+}
+AREA_SKILLS = {
+    "backend": "es-feature",
+    "frontend": "ui-conventions",
+    "dev-ops": "lean-build",
+}
+
+
+def skills_for_role(role, areas=()):
+    """Return the small curated skill set for a factory role.
+
+    Area labels add at most one area skill, and the result is capped at five
+    so a factory session never loads the whole installed catalogue.
+    """
+    skills = list(ROLE_SKILLS.get(str(role), []))
+    for area in areas or []:
+        extra = AREA_SKILLS.get(str(area).strip())
+        if extra and extra not in skills:
+            skills.append(extra)
+    return skills[:5]
+
+
+def tail_lines(text, limit=200):
+    """Return at most the last ``limit`` lines of ``text``."""
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 200
+    if limit <= 0:
+        return ""
+    return "\n".join((text or "").splitlines()[-limit:])
+
+
+def latest_label_actor(timeline, label):
+    """Return the actor of the most recent ``labeled`` event for ``label``.
+
+    Returns an empty string when no such event exists so callers fail closed.
+    """
+    actor = ""
+    for event in timeline or []:
+        if not isinstance(event, dict) or event.get("event") != "labeled":
+            continue
+        raw_label = event.get("label")
+        name = raw_label.get("name") if isinstance(raw_label, dict) else raw_label
+        if str(name or "") != str(label):
+            continue
+        actor = _login_of(event.get("actor"))
+    return actor
+
+
+def approval_actor_allowed(actor, owner, factory_login=""):
+    """Check that the approval label was applied by the owner, not an agent.
+
+    Until the owner and factory identities are separated both logins are the
+    same account, so the factory check only rejects a distinct factory login.
+    """
+    actor_login = normalize_login(actor)
+    owner_login = normalize_login(owner)
+    factory_normalized = normalize_login(factory_login)
+    if not actor_login or not owner_login or actor_login != owner_login:
+        return False
+    if factory_normalized and factory_normalized != owner_login and actor_login == factory_normalized:
+        return False
+    return True
+
+
 def build_prompt_context(body, comments, trusted):
     """Return a body plus trusted-author comments with attribution headers."""
     parts = [str(body).rstrip()] if body is not None and str(body).strip() else []
@@ -402,10 +652,173 @@ def pr_is_trusted(pr, trusted, repo_owner):
     return bool(owner) and bool(head_owner) and head_owner == owner
 
 
-def fix_candidates_from_prs(prs, trusted, repo_owner):
-    rows = []
+# ---------------------------------------------------------------------------
+# Stalled-PR detection and escalation (I-029)
+# ---------------------------------------------------------------------------
+
+BLOCKED_LABEL = "factory-blocked"
+BLOCKED_MARKER = "factory:blocked"
+ATTEMPT_MARKER = "factory:attempt"
+FIX_PR_MARKER = "factory:fix-pr"
+DEFAULT_ATTEMPT_BUDGET = 3
+DEFAULT_SESSION_TIMEOUT = 3600
+GREEN_STATES = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+
+
+def _env_int(name, default):
+    """Read a non-negative integer environment value, falling back safely."""
+    try:
+        value = int(os.environ.get(name, ""))
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 0 else default
+
+
+def _comment_author(comment):
+    return comment.get("author") or comment.get("user")
+
+
+def _is_trusted_comment(comment, trusted):
+    """Return True when a comment author is trusted (or has no author field).
+
+    GitHub always attaches an author to a comment. Comments without author
+    metadata are synthetic fixtures or legacy shapes and are accepted so the
+    helpers keep working on them. Real comments must match the trusted login
+    set, so outsiders cannot forge attempt markers or reset the budget.
+    """
+    author = _comment_author(comment)
+    if author is None:
+        return True
+    return is_trusted_login(author, trusted)
+
+
+def _starts_with_marker(comment, marker):
+    """Return True when the comment body starts with the given factory marker."""
+    return (comment.get("body") or "").lstrip().startswith(f"<!-- {marker}")
+
+
+def _blocked_reset_hint(body):
+    """Return True for the escalation summary that starts a fresh budget.
+
+    The orchestrator posts this summary after applying the blocked label. It
+    stays on the PR after a human removes the label, so later attempts are
+    counted from that point instead of keeping the PR permanently blocked.
+    """
+    text = (body or "").lstrip()
+    if text.startswith(f"<!-- {BLOCKED_MARKER}"):
+        return True
+    lower = text.lower()
+    return lower.startswith("factory fix attempts") and (
+        "blocked" in lower or "exhaust" in lower or "budget" in lower
+    )
+
+
+def parse_iso_datetime(value):
+    """Parse an ISO-8601 timestamp (or date) into an aware UTC datetime.
+
+    Returns None for missing or unparseable values so callers fail safe.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            dt = datetime.datetime.strptime(text[:10], "%Y-%m-%d")
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _now_aware(now):
+    if now is None:
+        return datetime.datetime.now(datetime.timezone.utc)
+    if isinstance(now, (int, float)):
+        return datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
+    if isinstance(now, str):
+        parsed = parse_iso_datetime(now)
+        return parsed if parsed is not None else datetime.datetime.now(datetime.timezone.utc)
+    if getattr(now, "tzinfo", None) is None:
+        return now.replace(tzinfo=datetime.timezone.utc)
+    return now
+
+
+def pr_age_seconds(created_at, now=None):
+    """Age of a PR in seconds, or None when the timestamp is unparseable."""
+    created = parse_iso_datetime(created_at)
+    if created is None:
+        return None
+    return (_now_aware(now) - created).total_seconds()
+
+
+def has_pr_label(pr, label):
+    """Return whether a PR carries a label by name (REST or GraphQL shape)."""
+    labels = pr.get("labels") if isinstance(pr, dict) else None
+    if not labels:
+        return False
+    for item in labels:
+        name = item.get("name") if isinstance(item, dict) else item
+        if name == label:
+            return True
+    return False
+
+
+def count_attempt_markers(comments, trusted=None):
+    """Count prior fix attempts recorded by the factory on a PR.
+
+    The orchestrator posts a factory:attempt marker before every fix session,
+    so those are the authoritative attempt count. Legacy factory:fix-pr markers
+    (posted by the fixer) count only before the first attempt marker, for PRs
+    created before the orchestrator started posting attempt markers.
+
+    Only comments that start with the marker and come from a trusted author
+    count. A blocked-escalation summary resets the count. The summary remains
+    after a human removes the factory-blocked label, which is the signal that
+    the budget should start over instead of blocking the PR forever.
+    """
+    ordered = list(comments or [])
+    if ordered and all(
+        isinstance(comment, dict) and comment.get("createdAt") for comment in ordered
+    ):
+        ordered.sort(key=lambda comment: comment.get("createdAt") or "")
+    attempts = 0
+    legacy = 0
+    saw_attempt = False
+    for comment in ordered:
+        if not isinstance(comment, dict):
+            continue
+        if not _is_trusted_comment(comment, trusted):
+            continue
+        body = comment.get("body") or ""
+        if _blocked_reset_hint(body):
+            attempts = 0
+            legacy = 0
+            saw_attempt = False
+        elif _starts_with_marker(comment, ATTEMPT_MARKER):
+            attempts += 1
+            saw_attempt = True
+        elif not saw_attempt and _starts_with_marker(comment, FIX_PR_MARKER):
+            legacy += 1
+    return attempts + legacy
+
+
+def _all_checks_green(rollup):
+    """Return True only when every reported check is in a success state."""
+    if not isinstance(rollup, list):
+        return False
+    for item in rollup:
+        if check_state(item) not in GREEN_STATES:
+            return False
+    return True
+
+
+def _iter_fix_prs(prs, trusted, repo_owner):
+    """Yield (pr, issue, sha, created_at) for trusted same-repo factory PRs."""
     for pr in prs or []:
-        if not isinstance(pr, dict) or pr.get("isDraft"):
+        if not isinstance(pr, dict):
             continue
         if not pr_is_trusted(pr, trusted, repo_owner):
             continue
@@ -417,28 +830,116 @@ def fix_candidates_from_prs(prs, trusted, repo_owner):
         sha = (pr.get("headRefOid") or "").strip()
         if not sha:
             continue
-        reasons = []
-        rollup = pr.get("statusCheckRollup") or []
-        if isinstance(rollup, list):
-            for item in rollup:
-                st = check_state(item)
-                if st in FAIL_STATES:
-                    reasons.append("failing-checks")
-                    break
-        rd = (pr.get("reviewDecision") or "").upper()
-        if rd == "CHANGES_REQUESTED":
-            reasons.append("changes-requested")
-        mergeable = (pr.get("mergeable") or "").upper()
-        if mergeable == "CONFLICTING":
-            reasons.append("conflicts")
+        yield pr, issue, sha, (pr.get("createdAt") or "9999")
+
+
+def _fix_pr_reasons(pr, session_timeout, now=None):
+    """Return the blocking reason list for a PR, or None to skip it.
+
+    None is returned for a fresh (not yet stale) draft and for transient states
+    such as an UNKNOWN mergeable value, which is retried on the next tick.
+    Otherwise the returned list is non-empty for every candidate.
+    """
+    reasons = []
+    is_draft = bool(pr.get("isDraft"))
+    timeout = int(session_timeout)
+    if is_draft:
+        age = pr_age_seconds(pr.get("createdAt"), now)
+        # A zero timeout means the session timeout is disabled, so a draft is
+        # never stale.
+        if timeout > 0 and age is not None and age > timeout:
+            reasons.append("stale-draft")
+        else:
+            return None
+
+    rollup = pr.get("statusCheckRollup") or []
+    if isinstance(rollup, list):
+        for item in rollup:
+            st = check_state(item)
+            if st in FAIL_STATES:
+                reasons.append("failing-checks")
+                break
+
+    rd = (pr.get("reviewDecision") or "").upper()
+    if rd == "CHANGES_REQUESTED":
+        reasons.append("changes-requested")
+
+    mergeable = (pr.get("mergeable") or "").upper()
+    if mergeable == "CONFLICTING":
+        reasons.append("conflicts")
+
+    if not reasons and not is_draft:
+        if mergeable == "MERGEABLE" and _all_checks_green(rollup):
+            reasons.append("unmerged-green")
+        # UNKNOWN (and any other transient mergeable state) is not a fix
+        # reason: defer it to the next tick instead of burning an attempt.
+
+    return reasons
+
+
+def fix_candidates_from_prs(prs, trusted, repo_owner,
+                            session_timeout=None,
+                            attempt_budget=None,
+                            now=None):
+    """Return fix candidate rows for trusted same-repo factory PRs.
+
+    Each row is (createdAt, number, issue, sha, reasons_key, marker). PRs that
+    carry the factory-blocked label, have exhausted their attempt budget, or
+    have no blocking reason are excluded. Fresh drafts (younger than the
+    session timeout) are excluded; stale drafts yield the stale-draft reason.
+
+    ``session_timeout`` and ``attempt_budget`` default to the effective
+    FACTORY_SESSION_TIMEOUT / FACTORY_ATTEMPT_BUDGET values when omitted, so
+    callers that only pass the GitHub data still honour the factory settings.
+    """
+    if session_timeout is None:
+        session_timeout = _env_int("FACTORY_SESSION_TIMEOUT", DEFAULT_SESSION_TIMEOUT)
+    if attempt_budget is None:
+        attempt_budget = _env_int("FACTORY_ATTEMPT_BUDGET", DEFAULT_ATTEMPT_BUDGET)
+    rows = []
+    for pr, issue, sha, created in _iter_fix_prs(prs, trusted, repo_owner):
+        if has_pr_label(pr, BLOCKED_LABEL):
+            continue
+        reasons = _fix_pr_reasons(pr, session_timeout, now)
         if not reasons:
+            continue
+        if count_attempt_markers(pr.get("comments"), trusted) >= int(attempt_budget):
             continue
         reasons = sorted(set(reasons))
         rkey = ",".join(reasons)
-        marker = f"<!-- factory:fix-pr:{sha}:{rkey} -->"
-        rows.append((pr.get("createdAt") or "9999", pr.get("number"), issue, sha, rkey, marker))
+        marker = f"<!-- {FIX_PR_MARKER}:{sha}:{rkey} -->"
+        rows.append((created, pr.get("number"), issue, sha, rkey, marker))
     rows.sort()
     return rows
+
+
+def blocked_fix_prs(prs, trusted, repo_owner,
+                    session_timeout=None,
+                    attempt_budget=None,
+                    now=None):
+    """Return PRs whose attempt budget is exhausted and need escalation.
+
+    Each row is (createdAt, number, issue, sha, attempts). PRs already carrying
+    the factory-blocked label are excluded (they are already blocked). Only PRs
+    that are current fix candidates are escalated, so a fresh draft or a
+    transient mergeable state is never labeled. ``session_timeout`` and
+    ``attempt_budget`` default to the effective environment values when omitted.
+    """
+    if session_timeout is None:
+        session_timeout = _env_int("FACTORY_SESSION_TIMEOUT", DEFAULT_SESSION_TIMEOUT)
+    if attempt_budget is None:
+        attempt_budget = _env_int("FACTORY_ATTEMPT_BUDGET", DEFAULT_ATTEMPT_BUDGET)
+    blocked = []
+    for pr, issue, sha, created in _iter_fix_prs(prs, trusted, repo_owner):
+        if has_pr_label(pr, BLOCKED_LABEL):
+            continue
+        if not _fix_pr_reasons(pr, session_timeout, now):
+            continue
+        attempts = count_attempt_markers(pr.get("comments"), trusted)
+        if attempts >= int(attempt_budget):
+            blocked.append((created, pr.get("number"), issue, sha, attempts))
+    blocked.sort()
+    return blocked
 
 
 def prioritize_issues(issues, prio):
@@ -919,6 +1420,37 @@ def parse_tool_calls(text):
     return calls
 
 
+def session_usage(text):
+    """Return token, cost, tool and skill usage for an opencode stream."""
+    summary = parse_opencode_stream(text)
+    tool_counts = {}
+    skills = []
+    for call in parse_tool_calls(text):
+        tool = str(call.get("tool") or "unknown")
+        tool_counts[tool] = tool_counts.get(tool, 0) + 1
+        skill = call.get("skill_name")
+        if tool == "skill" and skill and skill not in skills:
+            skills.append(skill)
+    usage = {
+        "session_id": summary.get("session_id"),
+        "steps": summary.get("steps", 0),
+        "input_tokens": summary.get("input_tokens", 0),
+        "output_tokens": summary.get("output_tokens", 0),
+        "reasoning_tokens": summary.get("reasoning_tokens", 0),
+        "cache_read_tokens": summary.get("cache_read_tokens", 0),
+        "cache_write_tokens": summary.get("cache_write_tokens", 0),
+        "cost_usd": summary.get("cost_usd", 0.0),
+        "tool_calls": sum(tool_counts.values()),
+        "tool_counts": tool_counts,
+        "skills_loaded": skills,
+    }
+    # Short aliases used by dashboards and the shipped event schema.
+    usage["tokens_in"] = usage["input_tokens"]
+    usage["tokens_out"] = usage["output_tokens"] + usage["reasoning_tokens"]
+    usage["cost"] = usage["cost_usd"]
+    return usage
+
+
 def new_trace_id():
     """Return a 32-hex-char W3C trace id."""
     return uuid.uuid4().hex
@@ -1044,9 +1576,9 @@ def _session_id_cli(argv):
         except OSError:
             return 1
     sid = session_id_from_stream(text)
-    if sid is None:
-        return 1
-    print(sid)
+    # A stream without a session ID is not an error: the caller emits an empty
+    # session_id field rather than failing the session.
+    print(sid or "")
     return 0
 
 
@@ -1057,14 +1589,85 @@ def main(argv):
             "usage: factory.py <validate-models|validate-event|normalize-model|"
             "classify-gh|classify-git|should-retry|is-usage-filled|"
             "model-for-labels|claim-acquire|claim-release|emit|session-id|stream-error|"
-            "classify-failure|error-fingerprint|trace-id|parse-tool-calls|export-trace|"
-            "trusted-logins|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
+            "classify-failure|error-fingerprint|trace-id|parse-tool-calls|export-trace|export-tick-trace|"
+            "trusted-logins|filter-plan-labels|review-model|role-skills|session-usage|validate-model-ids|tier-floor|model-for-fix|tail-lines|guardrail-paths|guardrail-manifest|guardrail-verify> ...",
             file=sys.stderr,
         )
         return 2
     cmd = argv[1]
     if cmd == "trusted-logins":
         print(",".join(sorted(trusted_logins_from_env())))
+        return 0
+    if cmd == "validate-model-ids":
+        # validate-model-ids <models.yaml> <available-file|->
+        import yaml
+        with open(argv[2], encoding="utf-8") as f:
+            entries = ((yaml.safe_load(f) or {}).get("labels") or {})
+        available = sys.stdin.read().splitlines() if argv[3] == "-" else open(argv[3], encoding="utf-8").read().splitlines()
+        missing = validate_model_ids(entries, available)
+        if missing:
+            print("\n".join(missing))
+            return 1
+        print("OK: all configured models are available")
+        return 0
+    if cmd == "tier-floor":
+        # tier-floor <tier> [path ...]
+        tier = argv[2] if len(argv) > 2 else ""
+        print(tier_floor(tier, argv[3:]))
+        return 0
+    if cmd == "model-for-fix":
+        # model-for-fix <models.yaml> <reasons-csv> [label ...]
+        import yaml
+        with open(argv[2], encoding="utf-8") as f:
+            entries = ((yaml.safe_load(f) or {}).get("labels") or {})
+        reasons = (argv[3] or "").split(",") if len(argv) > 3 else []
+        model, backup, tier = model_for_fix(entries, argv[4:], reasons)
+        print(f"{model}\t{backup}\t{tier}")
+        return 0
+    if cmd == "review-model":
+        # review-model <models.yaml> <builder-model>
+        import yaml
+        with open(argv[2], encoding="utf-8") as f:
+            entries = ((yaml.safe_load(f) or {}).get("labels") or {})
+        allowed, reason, reviewer = can_review(entries, argv[3] if len(argv) > 3 else "")
+        print(("allowed" if allowed else "refused") + "\t" + reviewer + "\t" + reason)
+        return 0 if allowed else 1
+    if cmd == "session-usage":
+        path = argv[2] if len(argv) > 2 else "-"
+        if path == "-":
+            text = sys.stdin.read()
+        else:
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    text = f.read()
+            except OSError as e:
+                print(f"cannot read session log: {e}", file=sys.stderr)
+                return 1
+        print(json.dumps(session_usage(text), sort_keys=True))
+        return 0
+    if cmd == "role-skills":
+        role = argv[2] if len(argv) > 2 else ""
+        print(" ".join(skills_for_role(role, argv[3:])))
+        return 0
+    if cmd == "tail-lines":
+        limit = argv[2] if len(argv) > 2 else "200"
+        sys.stdout.write(tail_lines(sys.stdin.read(), limit))
+        return 0
+    if cmd == "filter-plan-labels":
+        path = argv[2] if len(argv) > 2 else "-"
+        if path == "-":
+            text = sys.stdin.read()
+        else:
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    text = f.read()
+            except OSError as e:
+                print(f"cannot read labels file: {e}", file=sys.stderr)
+                return 1
+        kept, rejected = filter_plan_labels(text.splitlines())
+        print(",".join(kept))
+        if rejected:
+            print(",".join(rejected), file=sys.stderr)
         return 0
     if cmd == "validate-models":
         path = argv[2] if len(argv) > 2 else "-"
@@ -1224,6 +1827,38 @@ def main(argv):
             endpoint=endpoint,
             stream_text=stream_text,
             metadata=metadata,
+        )
+        if ok:
+            print(f"OK: {msg}")
+            return 0
+        print(f"ERR: {msg}", file=sys.stderr)
+        return 1
+    if cmd == "export-tick-trace":
+        # export-tick-trace <trace_id> <span_id> <endpoint|-> <start_ns> <end_ns> [k=v ...]
+        if len(argv) < 7:
+            print("usage: factory.py export-tick-trace <trace_id> <span_id> <endpoint|-> <start_ns> <end_ns> [k=v ...]", file=sys.stderr)
+            return 2
+        trace_id, span_id = argv[2], argv[3]
+        endpoint = argv[4]
+        if endpoint == "-":
+            endpoint = os.environ.get("FACTORY_OTLP_TRACES_ENDPOINT", "") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+        try:
+            start_ns, end_ns = int(argv[5]), int(argv[6])
+        except ValueError:
+            print("start_ns and end_ns must be integers", file=sys.stderr)
+            return 2
+        metadata = {}
+        for a in argv[7:]:
+            if "=" in a:
+                k, v = a.split("=", 1)
+                metadata[k] = v
+        lib_dir = os.path.dirname(os.path.abspath(__file__))
+        if lib_dir not in sys.path:
+            sys.path.insert(0, lib_dir)
+        from factory_trace import export_tick_trace
+        ok, msg = export_tick_trace(
+            trace_id=trace_id, span_id=span_id, endpoint=endpoint,
+            start_ns=start_ns, end_ns=end_ns, metadata=metadata,
         )
         if ok:
             print(f"OK: {msg}")

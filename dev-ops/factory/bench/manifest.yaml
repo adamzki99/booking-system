@@ -1,0 +1,83 @@
+# Replay benchmark manifest (issue #209).
+#
+# Each entry is a closed issue with the commit it started from, the commit that
+# solved it, and the tests that encode the expected behavior. replay.sh copies
+# the hidden tests from solution_sha into a scratch clone at base_sha.
+version: 1
+benchmarks:
+  - issue: 175
+    title: "I-018: Remove planner label-edit power"
+    tier: light-build-task
+    area: dev-ops
+    base_sha: 9fc4d5cc923aeca46e9943a25c5c337851398bef
+    solution_sha: 06bc007a87dce31cec2121efb2c128a93cd23fd2
+    hidden_tests:
+      - dev-ops/scripts/tests/test-factory-discovery.py
+      - dev-ops/scripts/tests/test-factory-lib.py
+      - dev-ops/scripts/tests/test-tick-planning.sh
+  - issue: 176
+    title: "I-019: Move merge decision into orchestrator"
+    tier: heavy-build-task
+    area: dev-ops
+    base_sha: 06bc007a87dce31cec2121efb2c128a93cd23fd2
+    solution_sha: 7cbd4a05ca8e848dc0961e978ad6700a97291f45
+    hidden_tests:
+      - dev-ops/scripts/tests/test-tick-merge.sh
+  - issue: 180
+    title: "I-023: Pin vendored skills"
+    tier: light-build-task
+    area: dev-ops
+    base_sha: 7cbd4a05ca8e848dc0961e978ad6700a97291f45
+    solution_sha: 78168a6529f7fbfd8c018310013790dbae08eba0
+    hidden_tests:
+      - dev-ops/factory/validate.sh
+  - issue: 184
+    title: "I-027: Fix session-ID capture"
+    tier: light-build-task
+    area: dev-ops
+    base_sha: 78168a6529f7fbfd8c018310013790dbae08eba0
+    solution_sha: b7b1e12f72b5d346fd8fbafceca6bf0b7ca60401
+    hidden_tests:
+      - dev-ops/scripts/tests/test-factory-lib.py
+  - issue: 190
+    title: "I-033: Run factory from one code version"
+    tier: standard-build-task
+    area: dev-ops
+    base_sha: b7b1e12f72b5d346fd8fbafceca6bf0b7ca60401
+    solution_sha: b7df9699e2c128a36e3398d47a73d0489e6223c6
+    hidden_tests:
+      - dev-ops/scripts/tests/test-tick-guardrail.sh
+      - dev-ops/scripts/tests/test-tick-observability.sh
+  - issue: 191
+    title: "I-034: Fix factory worktree handling"
+    tier: light-build-task
+    area: dev-ops
+    base_sha: b7df9699e2c128a36e3398d47a73d0489e6223c6
+    solution_sha: 2eaf40115f21c616e83402d9465e19c866cb6a5b
+    hidden_tests:
+      - dev-ops/scripts/tests/test-tick-worktree.sh
+  - issue: 192
+    title: "I-035: CI for factory and deploy scripts"
+    tier: standard-build-task
+    area: dev-ops
+    base_sha: 2eaf40115f21c616e83402d9465e19c866cb6a5b
+    solution_sha: f6a5964a7fa6151d4836414c96c0ed22434963b8
+    hidden_tests:
+      - dev-ops/scripts/tests/test-otel-collector-config.sh
+      - dev-ops/scripts/tests/test-run-ui-audit.sh
+  - issue: 195
+    title: "I-038: Feed post-merge results into factory"
+    tier: standard-build-task
+    area: dev-ops
+    base_sha: f6a5964a7fa6151d4836414c96c0ed22434963b8
+    solution_sha: edaad87c38d948b9014a099dffc516850f0e4373
+    hidden_tests:
+      - dev-ops/scripts/tests/test-main-health.sh
+  - issue: 203
+    title: "I-046: Shared check.sh"
+    tier: light-build-task
+    area: frontend
+    base_sha: 39f345d37e6002fd5f4e3b76b8718ab986de9f6e
+    solution_sha: bd28a683edac86bd2110e56de8eaec2caedc6bd3
+    hidden_tests:
+      - dev-ops/scripts/tests/test-check-script.sh

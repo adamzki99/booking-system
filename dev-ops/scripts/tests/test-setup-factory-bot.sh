@@ -75,6 +75,7 @@ SH
 
 cat > "$stubs/opencode" <<'SH'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "models" ]]; then exit 0; fi
 printf 'opencode %s\n' "$*" >> "$SETUP_CMD_LOG"
 exit 0
 SH
@@ -164,6 +165,7 @@ set +e
 (
   set -e
   set -a
+  # shellcheck source=/dev/null
   source "$env_file"
   set +a
   [[ "$FACTORY_GITHUB_APP_ID" == 123456 ]]

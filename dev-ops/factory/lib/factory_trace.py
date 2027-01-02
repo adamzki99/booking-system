@@ -179,6 +179,7 @@ def build_run_spans(
     stream_text: str = "",
     run_start_ns: int | None = None,
     run_end_ns: int | None = None,
+    parent_span_id: str = "",
     include_content: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Build OTLP span dicts for one factory agent run."""
@@ -432,8 +433,8 @@ def build_run_spans(
     spans.insert(0, _span(
         trace_id=trace_id,
         span_id=root_id,
-        parent_span_id=None,
-        name="factory.agent.run",
+        parent_span_id=parent_span_id or None,
+        name=f"factory.{kind}" if kind else "factory.agent.run",
         start_ns=root_start,
         end_ns=root_end,
         kind=1,
@@ -525,6 +526,7 @@ def export_run_trace(
         stream_text=stream_text,
         run_start_ns=_as_int(md.get("start_ns")),
         run_end_ns=_as_int(md.get("end_ns")),
+        parent_span_id=str(md.get("parent_span_id") or ""),
         include_content=_content_allowed() if md.get("include_content") is None else bool(md.get("include_content")),
     )
     resource_attrs = {}
@@ -533,4 +535,43 @@ def export_run_trace(
         if v:
             resource_attrs[k] = str(v)
     payload = build_otlp_payload(spans, service_name="factory-tick", resource_attributes=resource_attrs)
+    return export_otlp_http(payload, endpoint=endpoint, timeout_s=timeout_s, headers=headers)
+
+
+def export_tick_trace(
+    *,
+    trace_id: str,
+    span_id: str,
+    endpoint: str,
+    start_ns: int,
+    end_ns: int,
+    metadata: dict[str, Any] | None = None,
+    timeout_s: float = 10.0,
+    headers: dict[str, str] | None = None,
+) -> tuple[bool, str]:
+    """Export the factory.tick root span for one tick."""
+    md = metadata or {}
+    span = _span(
+        trace_id=trace_id,
+        span_id=span_id,
+        parent_span_id=None,
+        name="factory.tick",
+        start_ns=start_ns,
+        end_ns=end_ns,
+        kind=1,
+        attributes={
+            "factory_id": md.get("factory_id") or "",
+            "host.name": md.get("host.name") or "",
+            "deployment.environment": md.get("deployment.environment") or "",
+            "factory.outcome": md.get("outcome") or "",
+            "factory.tick_id": md.get("tick_id") or "",
+        },
+        status_code=2 if md.get("outcome") == "failure" else 1,
+    )
+    resource_attrs = {}
+    for k in ("deployment.environment", "host.name", "factory_id"):
+        v = md.get(k)
+        if v:
+            resource_attrs[k] = str(v)
+    payload = build_otlp_payload([span], service_name="factory-tick", resource_attributes=resource_attrs)
     return export_otlp_http(payload, endpoint=endpoint, timeout_s=timeout_s, headers=headers)

@@ -1,26 +1,18 @@
 ---
-description: Run frontend typecheck and tests in product/frontend-solid and report results
+description: Run frontend lint, typecheck and tests through check.sh and report results
 subtask: true
 ---
 
-Typecheck results (exit code printed at the end):
+Check results:
 
-!`cd product/frontend-solid && npm run typecheck --silent 2>&1 | tail -n 200; echo "typecheck exit: ${PIPESTATUS[0]}"`
+!`bash dev-ops/scripts/check.sh frontend 2>&1 | tail -n 200; echo "check exit: ${PIPESTATUS[0]}"`
 
-Test results:
-
-!`cd product/frontend-solid && npm test --silent 2>&1 | tail -n 200; echo "test exit: ${PIPESTATUS[0]}"`
-
-Summarize the two results above. Do not modify any files and do not run
-auto-fix flags.
+Summarize the result above. Do not modify files and do not run auto-fix flags.
 
 ## Report format
-1. **Verdict**: PASS only if both exit codes are 0, otherwise FAIL.
-2. **Counts**: errors for typecheck, pass/fail counts for tests.
-3. **Findings**: grouped by file, each as `path:line  message` when available. List at
-   most 20, most severe first, and say how many were omitted.
-4. **Notes**: if output looks truncated, or a command could not run (missing
-   `node_modules`, missing script), say so instead of guessing. Do not install
-   dependencies.
+1. **Verdict**: PASS only if the exit code is 0.
+2. **Findings**: lint and type errors grouped by file, each as `path:line  message`, at most 20 with a count omitted.
+3. **Tests**: failing tests with the key assertion.
+4. **Notes**: say so if `node_modules` is missing or output was truncated. Do not install dependencies.
 
 $ARGUMENTS

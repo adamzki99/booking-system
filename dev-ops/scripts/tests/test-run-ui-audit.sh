@@ -3,7 +3,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 SCRIPT="$SCRIPT_DIR/../run-ui-audit.sh"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." >/dev/null && pwd)"
 PASS=0; FAIL=0
 fail() { echo "FAIL: $*" >&2; FAIL=$((FAIL+1)); }
 pass() { PASS=$((PASS+1)); }
@@ -46,16 +45,16 @@ run_dir="$artifact_root/qa/testrun"
 [ -f "$run_dir/findings.json" ] && pass || fail "findings created"
 [ -f "$run_dir/run.json" ] && pass || fail "run.json created"
 
-grep -q 'Run ID: testrun' "$run_dir/audit-prompt.md" && pass || fail "run id rendered in prompt"
-grep -q 'Environment: qa' "$run_dir/audit-prompt.md" && pass || fail "env rendered in prompt"
-grep -q 'Base URL: http://127.0.0.1:' "$run_dir/audit-prompt.md" && pass || fail "base URL rendered in prompt"
-grep -q 'Issue filing mode: disabled' "$run_dir/audit-prompt.md" && pass || fail "issue filing disabled in prompt"
+grep -qE 'Run ID[[:space:]]*\| testrun' "$run_dir/audit-prompt.md" && pass || fail "run id rendered in prompt"
+grep -qE 'Environment[[:space:]]*\| qa' "$run_dir/audit-prompt.md" && pass || fail "env rendered in prompt"
+grep -qE 'Base URL[[:space:]]*\| http://127.0.0.1:' "$run_dir/audit-prompt.md" && pass || fail "base URL rendered in prompt"
+grep -qE 'Issue filing[[:space:]]*\| disabled' "$run_dir/audit-prompt.md" && pass || fail "issue filing disabled in prompt"
 grep -q 'user1@test.local' "$run_dir/audit-prompt.md" && pass || fail "basic email rendered"
 grep -q 'superuser@test.local' "$run_dir/audit-prompt.md" && pass || fail "super email rendered"
 grep -q 'admin@test.local' "$run_dir/audit-prompt.md" && pass || fail "admin email rendered"
 grep -q "Nielsen's 10 usability heuristics" "$run_dir/audit-prompt.md" && pass || fail "Nielsen heuristics mentioned"
-grep -q 'one parent tracking issue for this run' "$run_dir/audit-prompt.md" && pass || fail "parent issue guidance present"
-grep -q 'Search and review existing open issues' "$run_dir/audit-prompt.md" && pass || fail "duplicate-check guidance present"
+grep -q 'Create the parent tracking issue' "$run_dir/audit-prompt.md" && pass || fail "parent issue guidance present"
+grep -q 'Deduplicate' "$run_dir/audit-prompt.md" && pass || fail "duplicate-check guidance present"
 grep -q '\[agent-playwright-audit\]' "$run_dir/audit-prompt.md" && pass || fail "automated title prefix present"
 grep -q 'dry run: prepared prompt and artifact skeleton' "$out" && pass || fail "dry run log message"
 
@@ -64,7 +63,7 @@ artifact_root2="$tmp/artifacts2"
 DEPLOY_DIR="$deploy_dir" UI_AUDIT_ARTIFACT_ROOT="$artifact_root2" \
   "$SCRIPT" --env qa --local --dry-run --run-id filerun --issue-filing >/dev/null 2>&1
 run_dir2="$artifact_root2/qa/filerun"
-grep -q 'Issue filing mode: enabled' "$run_dir2/audit-prompt.md" && pass || fail "issue filing enabled in prompt"
+grep -qE 'Issue filing[[:space:]]*\| enabled' "$run_dir2/audit-prompt.md" && pass || fail "issue filing enabled in prompt"
 grep -q '"issue_filing_mode": "enabled"' "$run_dir2/run.json" && pass || fail "issue filing enabled in run.json"
 
 # custom role emails and prefixes are rendered

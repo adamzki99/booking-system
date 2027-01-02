@@ -23,10 +23,15 @@ Do not introduce a different UI framework, styling system, router, bundler, or l
 2. **Existing generic implementation**: align with `product/frontend-solid/src/theme.ts`, shared UI primitives in `product/frontend-solid/src/ui/`, and established frontend patterns in `product/frontend-solid/`.
 3. **Deployment boundaries**: keep deployment-specific branding, copy, and assets in `projects/<name>/`; extract reusable visual patterns into generic theme tokens/components only when they are useful across deployments.
 
-For the sauna deployment, canonical normal-user mockups live at:
+For the sauna deployment, the normal-user mockups are expected at:
 
 - `projects/sauna/docs/mocks/sauna_booking_website_normal_user_mock_desktop.html`
 - `projects/sauna/docs/mocks/sauna_booking_website_normal_user_mock_mobile.html`
+
+These files are not in this repository today (`projects/` holds only the
+deployment index). If a task depends on a mockup that is missing, say so (in
+the PR when there is one), follow `product/frontend-solid/AGENTS.md` and the
+existing theme, and do not invent the mockup's content.
 
 ## How to align with mockups
 

@@ -145,9 +145,10 @@ or duplicate data, and `start_at: beginning` for first-run backfill.
 
 ### Remote shipper (optional)
 
-If `tick.sh` runs on another machine, use `dev-ops/factory/otel-collector.yaml`
-as a remote shipper. It tails the same JSONL with `file_storage`, applies the same
-parsing/redaction, and exports OTLP/HTTP to `FACTORY_OTLP_ENDPOINT`.
+If `tick.sh` runs on another machine, run this collector configuration on that
+host with `FACTORY_LOG_DIR` pointing at the JSONL directory (or ship the
+directory to the monitoring host). The `filelog` receiver keeps `file_storage`
+offsets and applies the same parsing and redaction.
 
 ### Rotation/copytruncate
 

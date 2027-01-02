@@ -4,6 +4,22 @@ The automation that turns GitHub issues into merged PRs.
 
 ## Set up a new factory host
 
+### Docker (recommended)
+
+Run the ticker as a long-running Docker container with Docker-in-Docker workers.
+Each plan/build/fix session runs in a disposable `--rm` worker container that
+clones the repo, pushes results to GitHub, and exits. See
+[`docker/README.md`](docker/README.md).
+
+```sh
+cd dev-ops/factory/docker
+cp .env.example .env
+# edit .env
+docker compose up -d --build
+```
+
+### Host install (legacy)
+
 Run the guided installer from a checkout of this repository:
 
 ```sh
@@ -79,13 +95,15 @@ denies after it, because the last matching rule wins.
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `builder`  | `edit`; `reviewer` subagent; git status, diff, log, show, fetch, add, commit, checkout, worktree; `git push origin factory/*`; `gh pr list/create/checks/ready/comment/diff`; `gh run view`; `go test/vet/build`; `npm`; `python3`; `pytest`; `bash dev-ops/*` | `webfetch`, `websearch`, `gh api*`, `gh issue view*`, `gh pr view*`, `gh pr merge*`, `rm *`, `curl *`, `docker *`, `git push -f*`, `git push --force*`, `git push origin main*`, `*.env` |
 | `fixer`    | builder allows plus `git rebase*` and `git push --force-with-lease*`                                                                                                                                                                                           | same as `builder`                                                                                                                                                                        |
-| `planner`  | read-only git; `ls`; `gh issue list/comment/edit`; `gh label list`; `gh pr list`                                                                                                                                                                               | `edit`, `gh issue view*`, `gh pr view*`, `gh api*`, `gh pr merge*`, `*.env`                                                                                                              |
+| `planner`  | read-only git; `ls`; `gh issue list/comment/create`; `gh label list`; `gh pr list`; writes `plan-labels.txt`                                                                                                                                                   | `edit`, `gh issue view*`, `gh pr view*`, `gh api*`, `gh pr merge*`, `*.env`                                                                                                              |
 | `reviewer` | read-only git; `ls`; `gh pr diff/checks/list`                                                                                                                                                                                                                  | `edit`, `gh issue view*`, `gh pr view*`, `gh api*`, `gh pr merge*`, `*.env`                                                                                                              |
 
 `gh pr view` and `gh issue view` are denied because the orchestrator supplies
 issue and PR context. `gh pr merge` is denied until the merge decision moves to
-the orchestrator (I-019). The planner's `gh issue edit` remains until I-018
-moves labeling to the orchestrator.
+the orchestrator (I-019). The planner cannot edit issues: it writes
+`plan-labels.txt` in the session worktree and `tick.sh` applies only the
+allowlisted tier/area labels, so `owner approved` can never be applied by an
+agent.
 
 The workflow text in `tick.sh` and in the builder and fixer bodies still
 mentions `gh pr view` and merging. That text is updated when I-019 moves the
@@ -161,15 +179,24 @@ Then `command -v gopls typescript-language-server` prints:
      issues. Eligible issues must have an `## Acceptance Criteria` section with
      at least one measurable checkbox (gated by
      `dev-ops/scripts/check-acceptance-criteria.sh`). A planner agent posts the
-     implementation plan as a comment and categorizes the issue with labels. It
-     never applies `owner approved`.
+     implementation plan as a comment and writes proposed labels to
+     `plan-labels.txt`; the orchestrator applies only the allowlisted tier and
+     area labels. It never applies `owner approved`.
    - **build-path sessions** (fixes, then optionally a new build):
      - **fix sessions** - for open factory PRs (head `factory/issue-*`) that are
-       blocked from merge (failing/status checks, changes requested, or merge
-       conflicts/non-mergeable). A fixer resumes the builder lifecycle to make
-       the PR mergeable. Up to `--max-fix-sessions` /
-       `FACTORY_MAX_FIX_SESSIONS` per tick (default: 1). Fix execution is
-       serialized per tick to avoid shared-worktree races.
+       blocked from merge (failing/status checks, changes requested, merge
+       conflicts/non-mergeable, a draft older than the session timeout, all
+       green and mergeable but unmerged). A mergeable status that is not yet
+       computed (`UNKNOWN`) is deferred to the next tick. A fixer resumes the
+       builder lifecycle to make the PR mergeable.
+       Before
+       each fix session the orchestrator posts a `factory:attempt` marker so
+       failed sessions count; after `FACTORY_ATTEMPT_BUDGET` attempts
+       (default 3) the PR is escalated with the `factory-blocked` label and a
+       summary comment, then skipped until a human removes the label (removal
+       resets the attempt budget). Up to
+       `--max-fix-sessions` / `FACTORY_MAX_FIX_SESSIONS` per tick (default: 1).
+       Fix execution is serialized per tick to avoid shared-worktree races.
      - **one building session** - for the highest-priority `owner approved`
        issue with no build marker and no open factory PR, selected by build
        priority: issues in a GitHub Project (v2) come before others; among
@@ -193,13 +220,45 @@ created. The system owner steers the project by interacting with issues only.
 - **Never touch the primary checkout.** Factory work runs in an isolated git
   worktree (`FACTORY_WORKTREE`, default sibling `<repo>-factory-worktree`).
 - **Idempotent ticks.** Finished work carries `<!-- factory:plan -->` /
-  `<!-- factory:build -->` markers; fix attempts carry
-  `<!-- factory:fix-pr:<sha>:<reasons> -->` PR markers. Plan markers count only
-  when their comment author matches `FACTORY_LOGIN`; an unset `FACTORY_LOGIN`
-  trusts no plan marker. Login comparisons treat the REST `[bot]` suffix and
-  the GraphQL bare slug as the same identity.
+  `<!-- factory:build -->` markers. Fix attempts carry
+  `<!-- factory:attempt:<sha>:<reasons> -->` PR markers, posted by the
+  orchestrator before each session; the fixer additionally posts a
+  `<!-- factory:fix-pr:<sha>:<reasons> -->` completion marker. A PR whose
+  attempt budget is exhausted is escalated with the `factory-blocked` label and
+  a summary comment, and is skipped until a human removes the label. The
+  summary starts with `<!-- factory:blocked:<sha> -->`; it remains after the
+  label is removed and resets the attempt budget, so removing the label makes
+  the PR a candidate again. Attempt and blocked markers count only when their
+  comment author is in the trusted set, so outsiders cannot forge the budget.
+  Plan markers count only when their comment author
+  matches `FACTORY_LOGIN`; an
+  unset `FACTORY_LOGIN` trusts no plan marker. Login comparisons treat the REST
+  `[bot]` suffix and the GraphQL bare slug as the same identity.
+- **Independent review and owner review.** `models.yaml` records a
+  `family` per model and a `review-task` reviewer. `factory.py review-model`
+  refuses a review when the reviewer and builder share a family. With
+  `FACTORY_REVIEW_ENABLED=1`, a green factory PR runs the reviewer before
+  auto-merge; its verdict is posted as a GitHub review and a
+  `factory:review:<sha>` marker, so a new push triggers a new review. PRs
+  labeled `heavy-build-task` or touching `auth`, `eventstore` or
+  `dev-ops/factory` get `needs-owner-review` and are never merged by the
+  factory. The review stage is off by default until the reviewer has its own
+  GitHub identity (it cannot approve its own PR).
+- **Main health gates new builds.** A failed push run on `main`, a failed QA
+  deploy or a failed e2e signal pauses new build sessions, emits `main_broken`,
+  and keeps one `factory-main-broken` issue updated (created on the first
+  failure, commented on afterwards). The QA/e2e results can be supplied as
+  JSON through `FACTORY_MAIN_HEALTH_SIGNAL`
+  (`{"qa_deploy":"failure","e2e":"success"}`). A green main emits
+  `main_healthy` and resumes builds.
+- **Lessons are recorded.** After a failed session, `tick.sh` appends one entry
+  (issue, failure class, at most 20 lines of output) to
+  `dev-ops/factory/LESSONS.md`. Builders read it; only the orchestrator writes
+  it.
 - **Owner-approved gate is respected.** Only the repository owner applies
-  `owner approved`; build selection requires it.
+  `owner approved`; build selection requires it and verifies from the issue
+  timeline that the latest `labeled` event for it was by the owner, not the
+  factory login or any other account.
 - **Trusted authors only.** Plan/build discovery accepts issues only from
   `FACTORY_TRUSTED_LOGINS` (plus `FACTORY_LOGIN` when set). Fix discovery also
   requires a same-repository PR from a trusted author and re-checks that trust
@@ -222,6 +281,7 @@ tick.sh --help
 | `--max-fix-sessions=N` / `FACTORY_MAX_FIX_SESSIONS`  | `1`                                                    | Max fix sessions per tick (serialized).                                                                                                                                                          |
 | `FACTORY_FREE_MODEL`                                 | `opencode-go/beam-free`                                | Last-resort model in backup mode.                                                                                                                                                                |
 | `FACTORY_SESSION_TIMEOUT`                            | `3600`                                                 | Per-session timeout seconds (0 disables).                                                                                                                                                        |
+| `FACTORY_ATTEMPT_BUDGET`                             | `3`                                                    | Maximum fix attempts per PR before it is escalated with the `factory-blocked` label.                                                                                                             |
 | `FACTORY_GH_RETRIES`                                 | `3`                                                    | Bounded retries for transient/rate-limited gh/git operations.                                                                                                                                    |
 | `FACTORY_CLAIM_TTL`                                  | `7200`                                                 | Claim lease TTL seconds.                                                                                                                                                                         |
 | `FACTORY_CLAIM_DIR`                                  | `/tmp/factory-claims`                                  | Atomic lease directory.                                                                                                                                                                          |
@@ -233,7 +293,7 @@ tick.sh --help
 | `FACTORY_ID`                                         | `factory-1`                                            | `factory_id` field on every event; one scheduler host = one factory id.                                                                                                                          |
 | `FACTORY_METRICS_DIR`                                | `${XDG_STATE_HOME:-~/.local/state}/factory/metrics`    | Directory for the atomic `factory_tick.prom` Prometheus textfile (written each tick in the EXIT trap).                                                                                           |
 | `FACTORY_SESSION_LOG_DIR`                            | `/tmp/opencode`                                        | Session logs and prompt temp files.                                                                                                                                                              |
-| `FACTORY_LOG_SESSION_OUTPUT`                         | `tail`                                                 | `tail` retains last 16 KiB in failure events and writes session logs; `metadata` suppresses retained output.                                                                                     |
+| `FACTORY_LOG_SESSION_OUTPUT`                         | `metadata`                                             | `metadata` (default) suppresses retained output in shipped events; `tail` retains the last 16 KiB in failure events and writes session logs.                                                     |
 | `FACTORY_PRESERVE_SESSION_LOGS`                      | `on-failure`                                           | `on-failure` (delete on success), `always`, `never`.                                                                                                                                             |
 | `FACTORY_CONTAINER_MODE`                             | `1`                                                    | `1` requires the bwrap sandbox; missing runtime fails the tick. `0` opts out for local development only.                                                                                         |
 | `FACTORY_SANDBOX_RUNTIME`                            | `bwrap`                                                | Sandbox runtime executable.                                                                                                                                                                      |
@@ -278,6 +338,13 @@ distinct run (new `run_id`) and reports its own `session_id`.
   files in `origin/main` do not match the owner-approved manifest on
   `factory-guardrail-approved` (see below).
 
+## Orchestration decision
+
+The evaluation of moving factory orchestration to Temporal is recorded in
+[`../docs/adr/0001-factory-orchestration-temporal.md`](../docs/adr/0001-factory-orchestration-temporal.md).
+The current decision is to keep the tick and run a bounded spike before any
+migration.
+
 ## Guardrail attestation gate
 
 The agent and config files that OpenCode loads in the worktree
@@ -294,6 +361,27 @@ The manifest is a deterministic JSON file containing the git blob mode/oid/path
 for every file under the guarded paths. Because it is content-based, normal
 non-guardrail commits on `main` do not invalidate it. Any change to a guarded
 file (add, remove, modify) invalidates it until a new manifest is approved.
+
+**Single factory version (`factory-config` tag).** The orchestrator and the
+agent configuration come from one owner-moved ref, the `factory-config` tag.
+Before discovery, `tick.sh` fetches the tag and compares `.opencode/agents/`,
+`opencode.jsonc` and `AGENTS.md` between the tag and `origin/main`. If they
+differ it emits `guardrail_drift` with `reason=factory_config_drift` and exits
+without starting a session. Every event carries `factory_sha`, the commit of
+the tag (or `origin/main` when the tag is missing, with a
+`factory_config_missing` event).
+
+To update the factory version, review the merged changes, then move the tag by
+hand and push it:
+
+```sh
+git fetch origin
+git tag -f factory-config origin/main
+git push -f origin refs/tags/factory-config
+```
+
+Do this only after the guardrail manifest for the same commit is approved, or
+the guardrail gate will still refuse to run.
 
 **Approval flow.** `.github/workflows/guardrail-attest.yml` triggers on pushes
 to `main` that touch guarded paths (and can be run manually via
@@ -397,8 +485,8 @@ lock-skipped tick emits events but leaves the metrics file unchanged, so it
 cannot overwrite or advance the active tick's results.
 
 Events never contain raw session output, regardless of
-`FACTORY_LOG_SESSION_OUTPUT`. The 16 KiB tail is kept only in the local
-session log file. See `EVENTS.md` for `failure_reason` and
+`FACTORY_LOG_SESSION_OUTPUT`. With `tail`, the 16 KiB tail is kept only in the
+local session log file; the default `metadata` keeps neither. See `EVENTS.md` for `failure_reason` and
 `error_fingerprint` (sha256 of the normalised last error line, first 12 hex
 chars).
 
@@ -419,9 +507,10 @@ docker compose up -d
 How events reach it:
 
 - Same host: bind-mount `FACTORY_LOG_DIR` read-only into the collector.
-- Other host: run the optional remote shipper config in
-  [`otel-collector.yaml`](otel-collector.yaml), which tails the same JSONL with
-  `file_storage` and exports OTLP/HTTP to `FACTORY_OTLP_ENDPOINT`.
+- Other host: run the same collector configuration from
+  [`monitoring/otel-collector/config.yaml`](monitoring/otel-collector/config.yaml)
+  on that host with `FACTORY_LOG_DIR` pointing at the JSONL directory; it keeps
+  `file_storage` offsets and exports to the configured backends.
 
 Cron (keep human output separate):
 
@@ -485,7 +574,10 @@ See [`models.yaml`](models.yaml). The planner categorizes infant issues with
 exactly one complexity tier (heaviest listed wins): `trivial-task`,
 `light-build-task`, `standard-build-task`, `heavy-build-task`. Area labels
 `backend`, `frontend`, `dev-ops` do not select models. `plan-task` selects the
-planning model. `owner approved` is the owner-only build gate.
+planning model. `owner approved` is the owner-only build gate. The
+`factory-blocked` label is an escalation label the orchestrator applies to a PR
+whose fix attempt budget is exhausted; removing it lets the factory retry. It is
+not a model-selection label and is never applied to issues at creation.
 
 `models.yaml` is validated at tick startup (`factory.py validate-models`) and
 each entry requires a non-empty `model`; optional `backup_model`/`backup` may be
@@ -501,4 +593,3 @@ set for quota fallback.
 - `discover_fix_candidates.py`, `discover_build_candidates.py` - discovery logic.
 - `nightly-cleanup.sh` - worktree/log/claim retention cleanup.
 - `factory-tick.logrotate` - JSONL logrotate example.
-- `otel-collector.yaml` - optional remote shipper config for factory JSONL events.

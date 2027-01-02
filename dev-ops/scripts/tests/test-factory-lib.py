@@ -146,6 +146,207 @@ def test_fix_candidates_require_explicit_same_repo_trust():
     assert [row[1] for row in rows] == [1]
 
 
+def _fix_pr(number, **overrides):
+    pr = {
+        "isDraft": False,
+        "headRefName": f"factory/issue-{number}",
+        "headRefOid": f"sha-{number}",
+        "reviewDecision": "",
+        "mergeable": "MERGEABLE",
+        "statusCheckRollup": [],
+        "createdAt": "2026-01-01",
+        "number": number,
+        "isCrossRepository": False,
+        "author": {"login": "owner"},
+        "headRepositoryOwner": {"login": "owner"},
+    }
+    pr.update(overrides)
+    return pr
+
+
+def _attempt(number, sha, index, login="factory-bot"):
+    return {
+        "author": {"login": login},
+        "body": f"<!-- factory:attempt:{sha}:conflicts:{index} -->",
+    }
+
+
+def _blocked_summary(sha, login="factory-bot"):
+    return {
+        "author": {"login": login},
+        "body": (
+            f"<!-- factory:blocked:{sha} -->\n"
+            "Factory fix attempts for this PR are exhausted (3 attempts). "
+            "The factory-blocked label has been applied."
+        ),
+    }
+
+
+def test_fix_candidates_stale_draft():
+    import datetime
+    now = datetime.datetime(2026, 1, 2, 0, 0, 0, tzinfo=datetime.timezone.utc)
+    pr = _fix_pr(1, isDraft=True, createdAt="2026-01-01T00:00:00Z")
+    rows = factory.fix_candidates_from_prs([pr], {"owner"}, "owner",
+                                            session_timeout=3600, now=now)
+    assert len(rows) == 1
+    assert "stale-draft" in rows[0][4]
+
+
+def test_fix_candidates_fresh_draft_skipped():
+    import datetime
+    now = datetime.datetime(2026, 1, 1, 0, 30, 0, tzinfo=datetime.timezone.utc)
+    pr = _fix_pr(1, isDraft=True, createdAt="2026-01-01T00:00:00Z")
+    rows = factory.fix_candidates_from_prs([pr], {"owner"}, "owner",
+                                            session_timeout=3600, now=now)
+    assert rows == []
+
+
+def test_fix_candidates_zero_timeout_never_stale():
+    import datetime
+    now = datetime.datetime(2026, 1, 2, 0, 0, 0, tzinfo=datetime.timezone.utc)
+    pr = _fix_pr(1, isDraft=True, createdAt="2026-01-01T00:00:00Z")
+    rows = factory.fix_candidates_from_prs([pr], {"owner"}, "owner",
+                                            session_timeout=0, now=now)
+    assert rows == []
+
+
+def test_fix_candidates_unmerged_green():
+    pr = _fix_pr(1, mergeable="MERGEABLE",
+                 statusCheckRollup=[{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}])
+    rows = factory.fix_candidates_from_prs([pr], {"owner"}, "owner")
+    assert len(rows) == 1
+    assert "unmerged-green" in rows[0][4]
+
+
+def test_fix_candidates_expected_check_not_green():
+    pr = _fix_pr(1, mergeable="MERGEABLE",
+                 statusCheckRollup=[{"__typename": "StatusContext", "state": "EXPECTED"}])
+    assert factory.fix_candidates_from_prs([pr], {"owner"}, "owner") == []
+
+
+def test_fix_candidates_unknown_mergeable_deferred():
+    pr = _fix_pr(1, mergeable="UNKNOWN")
+    assert factory.fix_candidates_from_prs([pr], {"owner"}, "owner") == []
+    # Once GitHub computes the state, the next tick can pick it up.
+    ready = _fix_pr(1, mergeable="MERGEABLE",
+                    statusCheckRollup=[{"__typename": "StatusContext", "state": "SUCCESS"}])
+    rows = factory.fix_candidates_from_prs([ready], {"owner"}, "owner")
+    assert len(rows) == 1
+    assert "unmerged-green" in rows[0][4]
+
+
+def test_fix_candidates_blocked_after_attempt_budget():
+    comments = [_attempt(1, "sha-1", i) for i in range(3)]
+    pr = _fix_pr(1, mergeable="CONFLICTING", comments=comments)
+    trusted = {"owner", "factory-bot"}
+    assert factory.fix_candidates_from_prs([pr], trusted, "owner") == []
+    blocked = factory.blocked_fix_prs([pr], trusted, "owner")
+    assert len(blocked) == 1
+    assert blocked[0][1] == 1
+
+
+def test_fix_candidates_ignore_outsider_attempt_markers():
+    comments = [_attempt(1, "sha-1", i, login="outsider") for i in range(3)]
+    pr = _fix_pr(1, mergeable="CONFLICTING", comments=comments)
+    trusted = {"owner", "factory-bot"}
+    rows = factory.fix_candidates_from_prs([pr], trusted, "owner")
+    assert len(rows) == 1
+    assert factory.blocked_fix_prs([pr], trusted, "owner") == []
+
+
+def test_fix_candidates_blocked_label_skips_and_removal_restores():
+    comments = [_attempt(1, "sha-1", i) for i in range(3)]
+    comments.append(_blocked_summary("sha-1"))
+    trusted = {"owner", "factory-bot"}
+    blocked_pr = _fix_pr(1, mergeable="CONFLICTING", comments=comments,
+                         labels=[{"name": "factory-blocked"}])
+    assert factory.fix_candidates_from_prs([blocked_pr], trusted, "owner") == []
+    assert factory.blocked_fix_prs([blocked_pr], trusted, "owner") == []
+
+    # A human removes the label; the escalation summary remains and starts a
+    # fresh attempt budget instead of re-blocking immediately.
+    cleared_pr = _fix_pr(1, mergeable="CONFLICTING", comments=comments)
+    rows = factory.fix_candidates_from_prs([cleared_pr], trusted, "owner")
+    assert len(rows) == 1
+    assert "conflicts" in rows[0][4]
+    assert factory.blocked_fix_prs([cleared_pr], trusted, "owner") == []
+
+
+def test_blocked_fix_prs_skips_non_candidates():
+    import datetime
+    now = datetime.datetime(2026, 1, 1, 0, 30, 0, tzinfo=datetime.timezone.utc)
+    comments = [_attempt(1, "sha-1", i) for i in range(3)]
+    pr = _fix_pr(1, isDraft=True, createdAt="2026-01-01T00:00:00Z", comments=comments)
+    assert factory.blocked_fix_prs([pr], {"owner", "factory-bot"}, "owner",
+                                   session_timeout=3600, now=now) == []
+
+
+def test_fix_candidates_use_env_defaults(monkeypatch):
+    import datetime
+    monkeypatch.setenv("FACTORY_SESSION_TIMEOUT", "60")
+    monkeypatch.setenv("FACTORY_ATTEMPT_BUDGET", "2")
+    now = datetime.datetime(2026, 1, 1, 0, 2, 0, tzinfo=datetime.timezone.utc)
+    draft = _fix_pr(1, isDraft=True, createdAt="2026-01-01T00:00:00Z")
+    rows = factory.fix_candidates_from_prs([draft], {"owner"}, "owner", now=now)
+    assert len(rows) == 1
+    assert "stale-draft" in rows[0][4]
+
+    comments = [_attempt(2, "sha-2", i) for i in range(2)]
+    pr = _fix_pr(2, mergeable="CONFLICTING", comments=comments)
+    trusted = {"owner", "factory-bot"}
+    assert factory.fix_candidates_from_prs([pr], trusted, "owner") == []
+    assert len(factory.blocked_fix_prs([pr], trusted, "owner")) == 1
+
+
+def test_count_attempt_markers():
+    comments = [
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha:conflicts -->"},
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha:conflicts -->"},
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:fix-pr:sha:conflicts -->"},
+        {"author": {"login": "factory-bot"}, "body": "unrelated comment"},
+    ]
+    assert factory.count_attempt_markers(comments, {"factory-bot"}) == 2
+    assert factory.count_attempt_markers([], {"factory-bot"}) == 0
+    assert factory.count_attempt_markers(
+        [{"author": {"login": "factory-bot"}, "body": "<!-- factory:fix-pr:sha:conflicts -->"}],
+        {"factory-bot"},
+    ) == 1
+
+
+def test_count_attempt_markers_ignores_untrusted_and_quoted():
+    outsider = [
+        {"author": {"login": "outsider"}, "body": "<!-- factory:attempt:sha:conflicts -->"}
+        for _ in range(3)
+    ]
+    assert factory.count_attempt_markers(outsider, {"factory-bot"}) == 0
+    quoted = [{
+        "author": {"login": "factory-bot"},
+        "body": "see <!-- factory:attempt:sha:conflicts --> above",
+    }]
+    assert factory.count_attempt_markers(quoted, {"factory-bot"}) == 0
+
+
+def test_count_attempt_markers_counts_legacy_before_first_attempt():
+    comments = [
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:fix-pr:sha:conflicts:0 -->"},
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:fix-pr:sha:conflicts:1 -->"},
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha:conflicts:2 -->"},
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:fix-pr:sha:conflicts:3 -->"},
+    ]
+    assert factory.count_attempt_markers(comments, {"factory-bot"}) == 3
+
+
+def test_count_attempt_markers_resets_after_blocked_summary():
+    comments = [
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha:conflicts -->"},
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha:conflicts -->"},
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha:conflicts -->"},
+        _blocked_summary("sha"),
+        {"author": {"login": "factory-bot"}, "body": "<!-- factory:attempt:sha:conflicts -->"},
+    ]
+    assert factory.count_attempt_markers(comments, {"factory-bot"}) == 1
+
+
 def test_filter_trusted_issues_fails_closed():
     issues = [
         {"number": 1, "author": {"login": "Owner"}},
@@ -464,6 +665,23 @@ def test_session_id_cli(tmp_path):
     assert out == "ses_cli-1"
 
 
+def test_session_id_cli_without_session_id_is_empty_success(tmp_path):
+    p = tmp_path / "stream.jsonl"
+    p.write_text('{"type":"step_start"}\nnot json\n', encoding="utf-8")
+    import subprocess, sys
+    script = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "lib", "factory.py")
+    result = subprocess.run([sys.executable, script, "session-id", str(p)], capture_output=True, text=True)
+    assert result.returncode == 0
+    assert result.stdout.strip() == ""
+
+
+def test_tick_has_no_inline_session_id_parser():
+    tick = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "tick.sh")
+    with open(tick, encoding="utf-8") as f:
+        text = f.read()
+    assert "python3 -c 'import sys,json" not in text
+
+
 # ---------------------------------------------------------------------------
 # usage / tool parsing (fixture plus malformed stream)
 # ---------------------------------------------------------------------------
@@ -619,7 +837,7 @@ def test_build_run_spans_from_fixture():
     )
     assert spans, "expected spans"
     root = spans[0]
-    assert root["name"] == "factory.agent.run"
+    assert root["name"] == "factory.build"
     assert root["traceId"] == "0123456789abcdef0123456789abcdef"
     attrs = {a["key"]: a["value"] for a in root["attributes"]}
     assert attrs["factory.run_id"]["stringValue"] == "run-1"
@@ -757,3 +975,226 @@ def test_guardrail_verify_cli(tmp_path, capsys):
     out = capsys.readouterr().out
     assert rc == 1
     assert out.startswith("drift\tmanifest_mismatch\t")
+
+
+def test_filter_plan_labels_drops_owner_approved_and_unknown():
+    kept, rejected = factory.filter_plan_labels(
+        ["light-build-task", "owner approved", "backend", "made-up", "", "backend"]
+    )
+    assert kept == ["light-build-task", "backend"]
+    assert rejected == ["owner approved", "made-up"]
+
+
+def test_filter_plan_labels_keeps_all_allowlisted():
+    labels = [
+        "heavy-build-task",
+        "standard-build-task",
+        "light-build-task",
+        "trivial-task",
+        "backend",
+        "frontend",
+        "dev-ops",
+    ]
+    kept, rejected = factory.filter_plan_labels(labels)
+    assert kept == labels
+    assert rejected == []
+
+
+def test_filter_plan_labels_cli(tmp_path, capsys):
+    path = tmp_path / "plan-labels.txt"
+    path.write_text("light-build-task\nowner approved\nbackend\n", encoding="utf-8")
+    rc = factory.main(["factory.py", "filter-plan-labels", str(path)])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out.strip() == "light-build-task,backend"
+    assert captured.err.strip() == "owner approved"
+
+
+def test_latest_label_actor_uses_most_recent_event():
+    timeline = [
+        {"event": "labeled", "label": {"name": "owner approved"}, "actor": {"login": "owner"}},
+        {"event": "commented", "actor": {"login": "someone"}},
+        {"event": "labeled", "label": {"name": "backend"}, "actor": {"login": "factory-bot"}},
+        {"event": "labeled", "label": {"name": "owner approved"}, "actor": {"login": "factory-bot"}},
+    ]
+    assert factory.latest_label_actor(timeline, "owner approved") == "factory-bot"
+    assert factory.latest_label_actor(timeline, "frontend") == ""
+    assert factory.latest_label_actor([], "owner approved") == ""
+
+
+def test_approval_actor_allowed_requires_owner_and_not_factory():
+    assert factory.approval_actor_allowed("owner", "owner", "factory-bot") is True
+    assert factory.approval_actor_allowed("Owner", "owner", "factory-bot") is True
+    assert factory.approval_actor_allowed("factory-bot", "owner", "factory-bot") is False
+    assert factory.approval_actor_allowed("factory-bot[bot]", "owner", "factory-bot") is False
+    assert factory.approval_actor_allowed("outsider", "owner", "factory-bot") is False
+    assert factory.approval_actor_allowed("", "owner", "factory-bot") is False
+
+
+def test_approval_actor_allowed_single_identity_still_accepts_owner():
+    # Until the owner and factory identities are separated they are the same
+    # account; third-party approvals are still rejected.
+    assert factory.approval_actor_allowed("owner", "owner", "owner") is True
+    assert factory.approval_actor_allowed("outsider", "owner", "owner") is False
+
+
+def test_can_review_requires_a_different_model_family():
+    entries = {
+        "light-build-task": {"model": "m/haiku", "family": "anthropic"},
+        "heavy-build-task": {"model": "m/kimi", "family": "kimi"},
+        "review-task": {"model": "m/reviewer", "family": "kimi"},
+        "default": {"model": "m/default", "family": "deepseek"},
+    }
+    allowed, reason, reviewer = factory.can_review(entries, "m/haiku")
+    assert allowed is True
+    assert reason == ""
+    assert reviewer == "m/reviewer"
+    allowed, reason, _ = factory.can_review(entries, "m/kimi")
+    assert allowed is False
+    assert reason == "same-family:kimi"
+    allowed, reason, _ = factory.can_review({"default": {"model": "m/x"}}, "m/x")
+    assert allowed is False
+    assert reason == "no-review-model"
+
+
+def test_model_family_matches_primary_and_backup():
+    entries = {"review-task": {"model": "m/a", "backup_model": "m/b", "family": "fam"}}
+    assert factory.model_family(entries, "m/a") == "fam"
+    assert factory.model_family(entries, "m/b") == "fam"
+    assert factory.model_family(entries, "m/unknown") == ""
+
+
+def test_owner_review_required_for_heavy_and_sensitive_paths():
+    assert factory.owner_review_required(["heavy-build-task"], []) == "heavy-build-task"
+    assert factory.owner_review_required([], ["product/backend/internal/auth/token.go"])
+    assert factory.owner_review_required([], ["product/backend/internal/eventstore/store.go"])
+    assert factory.owner_review_required([], ["dev-ops/factory/tick.sh"])
+    assert factory.owner_review_required([], ["product/frontend-solid/src/App.tsx"]) == ""
+    assert factory.owner_review_required(["light-build-task"], []) == ""
+
+
+def test_review_marker_is_keyed_by_sha_and_verdict_gate():
+    assert factory.review_marker("abc") == "factory:review:abc"
+    assert factory.review_marker("abc") != factory.review_marker("def")
+    assert factory.review_allows_merge("APPROVE") is True
+    assert factory.review_allows_merge(" approve ") is True
+    assert factory.review_allows_merge("REQUEST_CHANGES") is False
+    assert factory.review_allows_merge("") is False
+
+
+def test_models_config_accepts_family():
+    import yaml
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "models.yaml")
+    with open(path, encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+    assert factory.validate_models(config) is True
+    assert config["labels"]["review-task"]["family"]
+
+
+def test_planning_resolves_the_plan_task_model():
+    entries = {
+        "plan-task": {"model": "m/planner"},
+        "default": {"model": "m/default"},
+    }
+    model, _, tier = factory.model_for_labels(entries, ["plan-task"])
+    assert model == "m/planner"
+    assert tier == "plan-task"
+
+
+def test_validate_model_ids_names_a_missing_id():
+    entries = {"a": {"model": "m/present"}, "b": {"model": "m/missing", "backup_model": "m/backup"}}
+    missing = factory.validate_model_ids(entries, ["m/present", "m/backup"])
+    assert missing == ["m/missing"]
+    assert factory.validate_model_ids(entries, ["m/present", "m/missing", "m/backup"]) == []
+
+
+def test_validate_model_ids_accepts_base_model_for_variant():
+    entries = {"a": {"model": "m/beam#high"}}
+    assert factory.validate_model_ids(entries, ["m/beam"]) == []
+
+
+def test_fix_routing_uses_fix_task_for_ci_and_issue_tier_for_changes_requested():
+    entries = {
+        "heavy-build-task": {"model": "m/heavy", "backup_model": "m/heavy-backup"},
+        "fix-task": {"model": "m/fix", "backup_model": "m/fix-backup"},
+        "default": {"model": "m/default", "backup_model": "m/default-backup"},
+    }
+    model, backup, tier = factory.model_for_fix(entries, ["heavy-build-task"], ["ci-failed"])
+    assert (model, backup, tier) == ("m/fix", "m/fix-backup", "fix-task")
+    model, _, tier = factory.model_for_fix(entries, ["heavy-build-task"], ["changes-requested"])
+    assert (model, tier) == ("m/heavy", "heavy-build-task")
+
+
+def test_tier_floor_raises_for_migrations_and_factory_paths():
+    assert factory.tier_floor("trivial-task", ["product/backend/migrations/0001.sql"]) == "standard-build-task"
+    assert factory.tier_floor("trivial-task", ["product/backend/internal/auth/token.go"]) == "standard-build-task"
+    assert factory.tier_floor("light-build-task", ["product/backend/internal/eventstore/store.go"]) == "heavy-build-task"
+    assert factory.tier_floor("light-build-task", ["dev-ops/factory/tick.sh"]) == "heavy-build-task"
+    assert factory.tier_floor("light-build-task", ["product/frontend-solid/src/App.tsx"]) == "light-build-task"
+
+
+def test_validate_model_ids_cli_fails_and_names_the_missing_id(tmp_path):
+    import subprocess, sys
+    config = tmp_path / "models.yaml"
+    config.write_text("labels:\n  default:\n    model: m/present\n  extra:\n    model: m/missing\n", encoding="utf-8")
+    available = tmp_path / "models.txt"
+    available.write_text("m/present\n", encoding="utf-8")
+    script = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "lib", "factory.py")
+    result = subprocess.run(
+        [sys.executable, script, "validate-model-ids", str(config), str(available)],
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "m/missing" in result.stdout
+
+
+def test_session_usage_from_fixture():
+    path = _fixture("opencode-stream-v2.3.2.jsonl")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    usage = factory.session_usage(text)
+    summary = factory.parse_opencode_stream(text)
+    assert usage["session_id"] == summary["session_id"]
+    assert usage["input_tokens"] == summary["input_tokens"]
+    assert usage["output_tokens"] == summary["output_tokens"]
+    assert usage["reasoning_tokens"] == summary["reasoning_tokens"]
+    assert usage["cost_usd"] == summary.get("cost_usd", 0.0)
+    assert usage["tool_counts"] == {"glob": 1}
+    assert usage["tool_calls"] == 1
+    assert usage["tokens_in"] == usage["input_tokens"]
+    assert usage["tokens_out"] == usage["output_tokens"] + usage["reasoning_tokens"]
+    assert usage["cost"] == usage["cost_usd"]
+
+
+def test_session_usage_counts_skills():
+    text = (
+        '{"type":"tool","part":{"tool":"skill","state":{"status":"completed","input":{"name":"tdd"}}}}\n'
+        '{"type":"tool","part":{"tool":"skill","state":{"status":"completed","input":{"name":"tdd"}}}}\n'
+        '{"type":"tool","part":{"tool":"read","state":{"status":"completed"}}}\n'
+    )
+    usage = factory.session_usage(text)
+    assert usage["skills_loaded"] == ["tdd"]
+    assert usage["tool_counts"] == {"skill": 2, "read": 1}
+    assert usage["tool_calls"] == 3
+
+
+def test_session_usage_cli(tmp_path):
+    import subprocess, sys
+    path = tmp_path / "stream.jsonl"
+    path.write_text('{"type":"step_finish","part":{"tokens":{"input":10,"output":2},"cost":0.5}}\n', encoding="utf-8")
+    script = os.path.join(os.path.dirname(__file__), "..", "..", "factory", "lib", "factory.py")
+    out = subprocess.check_output([sys.executable, script, "session-usage", str(path)], text=True)
+    usage = __import__("json").loads(out)
+    assert usage["tokens_in"] == 10
+    assert usage["cost"] == 0.5
+
+
+def test_run_spans_link_to_the_tick_root():
+    import factory_trace
+    spans = factory_trace.build_run_spans(
+        trace_id="a" * 32, run_id="run-1", kind="build", parent_span_id="b" * 16,
+    )
+    root = spans[0]
+    assert root["name"] == "factory.build"
+    assert root["parentSpanId"] == "b" * 16
+    assert all(span["traceId"] == "a" * 32 for span in spans)

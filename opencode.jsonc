@@ -23,68 +23,195 @@
   "experimental": {
     "todo": true
   },
+  // Rules here apply to EVERY agent, including the built-in build and plan
+  // agents that normal interactive sessions use. They are the interactive
+  // baseline: routine work runs without a prompt, anything unknown asks, and
+  // destructive commands are denied.
+  //
+  // Do NOT put a { "action": "*", "resource": "*", "effect": "deny" } rule
+  // here. Agent rules are appended after these, so a global deny-all leaves
+  // the built-in agents with no shell, edit or subagent access and no way to
+  // approve anything. The factory agents in .opencode/agents start with their
+  // own deny-all instead.
+  //
+  // Matching: the last matching rule wins. "*" matches any characters,
+  // including spaces and "/". A shell pattern ending in " *" also matches the
+  // bare command (for example "git status *" matches "git status").
   "permissions": [
-    // Default deny for every agent. Role profiles in .opencode/agents append
-    // narrow allowlists after this rule.
-    { "action": "*", "resource": "*", "effect": "deny" },
+    // ---- Baseline: unknown commands and outside paths ask ----------------
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "external_directory", "resource": "*", "effect": "ask" },
+    { "action": "webfetch", "resource": "*", "effect": "ask" },
+    { "action": "websearch", "resource": "*", "effect": "ask" },
+    { "action": "generate_image", "resource": "*", "effect": "deny" },
 
-    // Read-only project discovery. Environment files are denied below and
-    // re-asserted at the end of every role profile because the last matching
-    // rule wins.
-    { "action": "read", "resource": "*", "effect": "allow" },
+    // AGENTS.md puts worktrees under /tmp/opencode/<name>. Reads, edits and
+    // shell working directories there are allowed without a prompt.
+    { "action": "external_directory", "resource": "/tmp/opencode/*", "effect": "allow" },
+
+    // ---- Environment files ------------------------------------------------
     { "action": "read", "resource": "*.env", "effect": "deny" },
     { "action": "read", "resource": "*.env.*", "effect": "deny" },
     { "action": "read", "resource": "*.env.example", "effect": "allow" },
-    { "action": "glob", "resource": "*", "effect": "allow" },
-    { "action": "grep", "resource": "*", "effect": "allow" },
-    { "action": "skill", "resource": "*", "effect": "allow" },
-    { "action": "todowrite", "resource": "*", "effect": "allow" },
 
-    // No web access, image generation, or paths outside the worktree.
-    { "action": "webfetch", "resource": "*", "effect": "deny" },
-    { "action": "websearch", "resource": "*", "effect": "deny" },
-    { "action": "generate_image", "resource": "*", "effect": "deny" },
-    { "action": "external_directory", "resource": "*", "effect": "deny" },
+    // ---- Read-only shell helpers ------------------------------------------
+    { "action": "shell", "resource": "cd *", "effect": "allow" },
+    { "action": "shell", "resource": "pwd", "effect": "allow" },
+    { "action": "shell", "resource": "ls *", "effect": "allow" },
+    { "action": "shell", "resource": "cat *", "effect": "allow" },
+    { "action": "shell", "resource": "head *", "effect": "allow" },
+    { "action": "shell", "resource": "tail *", "effect": "allow" },
+    { "action": "shell", "resource": "wc *", "effect": "allow" },
+    { "action": "shell", "resource": "rg *", "effect": "allow" },
+    { "action": "shell", "resource": "grep *", "effect": "allow" },
+    { "action": "shell", "resource": "find *", "effect": "allow" },
+    { "action": "shell", "resource": "sort *", "effect": "allow" },
+    { "action": "shell", "resource": "uniq *", "effect": "allow" },
+    { "action": "shell", "resource": "diff *", "effect": "allow" },
+    { "action": "shell", "resource": "jq *", "effect": "allow" },
+    { "action": "shell", "resource": "echo *", "effect": "allow" },
+    { "action": "shell", "resource": "printf *", "effect": "allow" },
+    { "action": "shell", "resource": "test *", "effect": "allow" },
+    { "action": "shell", "resource": "which *", "effect": "allow" },
+    { "action": "shell", "resource": "mkdir *", "effect": "allow" },
 
-    // Hard denies. These are repeated at the end of every role profile so a
-    // later allowlist cannot re-enable them. The .env.example allow comes
-    // first so the hard denies below still win for destructive commands.
+    // ---- Git: everyday branch work ------------------------------------------
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *", "effect": "allow" },
+    { "action": "shell", "resource": "git log *", "effect": "allow" },
+    { "action": "shell", "resource": "git show *", "effect": "allow" },
+    { "action": "shell", "resource": "git grep *", "effect": "allow" },
+    { "action": "shell", "resource": "git branch *", "effect": "allow" },
+    { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
+    { "action": "shell", "resource": "git merge-base *", "effect": "allow" },
+    { "action": "shell", "resource": "git fetch *", "effect": "allow" },
+    { "action": "shell", "resource": "git add *", "effect": "allow" },
+    { "action": "shell", "resource": "git commit *", "effect": "allow" },
+    { "action": "shell", "resource": "git restore *", "effect": "allow" },
+    { "action": "shell", "resource": "git stash *", "effect": "allow" },
+    { "action": "shell", "resource": "git switch *", "effect": "allow" },
+    { "action": "shell", "resource": "git checkout *", "effect": "allow" },
+    { "action": "shell", "resource": "git worktree *", "effect": "allow" },
+    { "action": "shell", "resource": "git rebase *", "effect": "allow" },
+    { "action": "shell", "resource": "git push origin *", "effect": "allow" },
+    { "action": "shell", "resource": "git push -u origin *", "effect": "allow" },
+    { "action": "shell", "resource": "git push --set-upstream origin *", "effect": "allow" },
+
+    // ---- GitHub CLI: read, open PRs, open issues ---------------------------
+    { "action": "shell", "resource": "gh pr list *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr view *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr diff *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr checks *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr status *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr create *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr comment *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr ready *", "effect": "allow" },
+    { "action": "shell", "resource": "gh issue list *", "effect": "allow" },
+    { "action": "shell", "resource": "gh issue view *", "effect": "allow" },
+    { "action": "shell", "resource": "gh issue status *", "effect": "allow" },
+    { "action": "shell", "resource": "gh issue create *", "effect": "allow" },
+    { "action": "shell", "resource": "gh issue comment *", "effect": "allow" },
+    { "action": "shell", "resource": "gh label list *", "effect": "allow" },
+    { "action": "shell", "resource": "gh run list *", "effect": "allow" },
+    { "action": "shell", "resource": "gh run view *", "effect": "allow" },
+    { "action": "shell", "resource": "gh run watch *", "effect": "allow" },
+    { "action": "shell", "resource": "gh repo view *", "effect": "allow" },
+
+    // ---- Build, test and lint ---------------------------------------------
+    { "action": "shell", "resource": "go test *", "effect": "allow" },
+    { "action": "shell", "resource": "go vet *", "effect": "allow" },
+    { "action": "shell", "resource": "go build *", "effect": "allow" },
+    { "action": "shell", "resource": "go fmt *", "effect": "allow" },
+    { "action": "shell", "resource": "go mod tidy *", "effect": "allow" },
+    { "action": "shell", "resource": "gofmt *", "effect": "allow" },
+    { "action": "shell", "resource": "npm ci *", "effect": "allow" },
+    { "action": "shell", "resource": "npm test *", "effect": "allow" },
+    { "action": "shell", "resource": "npm run *", "effect": "allow" },
+    { "action": "shell", "resource": "npm --prefix *", "effect": "allow" },
+    { "action": "shell", "resource": "npx oxfmt *", "effect": "allow" },
+    { "action": "shell", "resource": "npx oxlint *", "effect": "allow" },
+    { "action": "shell", "resource": "npx playwright test *", "effect": "allow" },
+    { "action": "shell", "resource": "pytest *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 -m pytest *", "effect": "allow" },
+    // Only the dev-ops scripts that check or test things. Operational scripts
+    // (deploy-environment, dev-server-agent, install-*-timer, monitoring,
+    // dependabot-sweep, request-skills, run-ui-audit, run-playwright,
+    // ci-canary) use ssh, docker, the network or GitHub writes, and the
+    // scanner only sees "bash <script>", so they ask.
+    { "action": "shell", "resource": "bash dev-ops/scripts/validate-issue-body.sh *", "effect": "allow" },
+    { "action": "shell", "resource": "dev-ops/scripts/validate-issue-body.sh *", "effect": "allow" },
+    { "action": "shell", "resource": "bash dev-ops/scripts/validate-opencode-config.sh *", "effect": "allow" },
+    { "action": "shell", "resource": "bash dev-ops/scripts/check-opencode-permissions.sh *", "effect": "allow" },
+    { "action": "shell", "resource": "bash dev-ops/scripts/check-acceptance-criteria.sh *", "effect": "allow" },
+    { "action": "shell", "resource": "bash dev-ops/scripts/has-acceptance-criteria.sh *", "effect": "allow" },
+    { "action": "shell", "resource": "bash dev-ops/scripts/go-test-report.sh *", "effect": "allow" },
+    { "action": "shell", "resource": "bash dev-ops/scripts/tests/test-*", "effect": "allow" },
+    { "action": "shell", "resource": "python3 dev-ops/scripts/tests/test-*", "effect": "allow" },
+    { "action": "shell", "resource": "bash dev-ops/factory/validate.sh *", "effect": "allow" },
+    { "action": "shell", "resource": "bash *..*", "effect": "ask" },
+    { "action": "shell", "resource": "python3 *..*", "effect": "ask" },
+    { "action": "shell", "resource": "dev-ops/*..*", "effect": "ask" },
+
+    // ---- Hard denies (keep last: the last matching rule wins) --------------
+    // Secrets. Reading .env.example through the shell asks; use the read
+    // tool, which allows it.
     { "action": "shell", "resource": "*.env", "effect": "deny" },
     { "action": "shell", "resource": "*.env.*", "effect": "deny" },
-    { "action": "shell", "resource": "*.env.example*", "effect": "allow" },
-    { "action": "shell", "resource": "gh api*", "effect": "deny" },
-    { "action": "shell", "resource": "gh issue view*", "effect": "deny" },
-    { "action": "shell", "resource": "gh pr view*", "effect": "deny" },
-    { "action": "shell", "resource": "gh pr merge*", "effect": "deny" },
-    { "action": "shell", "resource": "gh secret*", "effect": "deny" },
-    { "action": "shell", "resource": "rm *", "effect": "deny" },
-    { "action": "shell", "resource": "rm -*", "effect": "deny" },
+    { "action": "shell", "resource": "*.env.example*", "effect": "ask" },
+    { "action": "shell", "resource": "gh secret *", "effect": "deny" },
+    { "action": "shell", "resource": "gh auth *", "effect": "deny" },
+
+    // AGENTS.md: never add labels when creating an issue.
+    { "action": "shell", "resource": "gh issue create *--label*", "effect": "deny" },
+    { "action": "shell", "resource": "gh issue create * -l *", "effect": "deny" },
+
+    // Merging stays a human decision in interactive sessions; never bypass
+    // branch protection.
+    { "action": "shell", "resource": "gh pr merge *", "effect": "ask" },
+    { "action": "shell", "resource": "gh pr merge *--admin*", "effect": "deny" },
+    { "action": "shell", "resource": "gh repo delete *", "effect": "deny" },
+
+    // Privilege and recursive deletes.
     { "action": "shell", "resource": "sudo *", "effect": "deny" },
     { "action": "shell", "resource": "su *", "effect": "deny" },
-    { "action": "shell", "resource": "curl *", "effect": "deny" },
-    { "action": "shell", "resource": "wget *", "effect": "deny" },
-    { "action": "shell", "resource": "ssh *", "effect": "deny" },
-    { "action": "shell", "resource": "scp *", "effect": "deny" },
-    { "action": "shell", "resource": "docker *", "effect": "deny" },
-    { "action": "shell", "resource": "podman *", "effect": "deny" },
-    { "action": "shell", "resource": "chmod *", "effect": "deny" },
-    { "action": "shell", "resource": "chown *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -r *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -R *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -fr *", "effect": "deny" },
+    { "action": "shell", "resource": "find *-delete*", "effect": "ask" },
+    { "action": "shell", "resource": "find *-exec*", "effect": "ask" },
+
+    // Destructive git. Patterns match the whole command, so "main" is matched
+    // as a separate word, not as a substring (a branch named "domain-fix"
+    // must still push).
     { "action": "shell", "resource": "git reset --hard*", "effect": "deny" },
+    { "action": "shell", "resource": "git reset * --hard*", "effect": "deny" },
     { "action": "shell", "resource": "git clean -*", "effect": "deny" },
-    { "action": "shell", "resource": "git checkout main*", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout main", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout main *", "effect": "deny" },
     { "action": "shell", "resource": "git checkout -B main*", "effect": "deny" },
-    { "action": "shell", "resource": "git switch main*", "effect": "deny" },
+    { "action": "shell", "resource": "git switch main", "effect": "deny" },
+    { "action": "shell", "resource": "git switch main *", "effect": "deny" },
     { "action": "shell", "resource": "git branch -D main*", "effect": "deny" },
-    { "action": "shell", "resource": "git push -f*", "effect": "deny" },
-    { "action": "shell", "resource": "git push --force*", "effect": "deny" },
-    { "action": "shell", "resource": "git push *--force*", "effect": "deny" },
-    { "action": "shell", "resource": "git push * -f*", "effect": "deny" },
+    { "action": "shell", "resource": "git branch -d main*", "effect": "deny" },
+    { "action": "shell", "resource": "git push -f", "effect": "deny" },
+    { "action": "shell", "resource": "git push -f *", "effect": "deny" },
+    { "action": "shell", "resource": "git push * -f", "effect": "deny" },
+    { "action": "shell", "resource": "git push * -f *", "effect": "deny" },
+    { "action": "shell", "resource": "git push --force", "effect": "deny" },
+    { "action": "shell", "resource": "git push --force *", "effect": "deny" },
+    { "action": "shell", "resource": "git push * --force", "effect": "deny" },
+    { "action": "shell", "resource": "git push * --force *", "effect": "deny" },
     { "action": "shell", "resource": "git push * +*", "effect": "deny" },
-    { "action": "shell", "resource": "git push origin main*", "effect": "deny" },
-    { "action": "shell", "resource": "git push origin HEAD:main*", "effect": "deny" },
-    { "action": "shell", "resource": "git push origin HEAD:refs/heads/main*", "effect": "deny" },
+    { "action": "shell", "resource": "git push * main", "effect": "deny" },
+    { "action": "shell", "resource": "git push * main *", "effect": "deny" },
+    { "action": "shell", "resource": "git push *:main", "effect": "deny" },
+    { "action": "shell", "resource": "git push *:main *", "effect": "deny" },
+    { "action": "shell", "resource": "git push *refs/heads/main*", "effect": "deny" },
     { "action": "shell", "resource": "git push --all*", "effect": "deny" },
     { "action": "shell", "resource": "git push --mirror*", "effect": "deny" },
-    { "action": "shell", "resource": "git push origin --delete*", "effect": "deny" }
+    { "action": "shell", "resource": "git push *--delete*", "effect": "deny" },
+    { "action": "shell", "resource": "git push * -d *", "effect": "deny" },
+    { "action": "shell", "resource": "git push * :*", "effect": "deny" }
   ]
 }

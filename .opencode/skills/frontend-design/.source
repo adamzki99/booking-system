@@ -1,3 +1,2 @@
-repo: https://github.com/anthropics/skills.git
-path: skills/frontend-design
-ref: default
+local_path: dev-ops/skills/frontend-design
+tree_hash: 5545480d86d8403a163e067d029a24cb017caa94c3547c73a2f301b4fda01764

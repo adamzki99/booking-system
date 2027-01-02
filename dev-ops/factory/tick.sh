@@ -6,8 +6,11 @@
 #
 set -euo pipefail
 
-# cron (and other minimal environments) may not include ~/.opencode/bin on PATH
-export PATH="${HOME}/.opencode/bin:${PATH}"
+# cron (and other minimal environments) may not include ~/.opencode/bin on PATH.
+# Keep an opencode that is already on PATH (tests and packaged installs) first.
+if ! command -v opencode >/dev/null 2>&1; then
+  export PATH="${HOME}/.opencode/bin:${PATH}"
+fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
@@ -17,6 +20,15 @@ MODELS_CONFIG="${MODELS_CONFIG:-$SCRIPT_DIR/models.yaml}"
 APPROVED_LABEL="owner approved"
 PLAN_MARKER='<!-- factory:plan -->'
 BUILD_MARKER='<!-- factory:build -->'
+BLOCKED_LABEL="factory-blocked"
+MAIN_BROKEN_LABEL="factory-main-broken"
+MAIN_BROKEN_MARKER="<!-- factory:main-broken -->"
+MAIN_HEALTH_SIGNAL_FILE="${FACTORY_MAIN_HEALTH_SIGNAL:-}"
+LESSONS_FILE="${FACTORY_LESSONS_FILE:-$REPO_ROOT/dev-ops/factory/LESSONS.md}"
+MAIN_BROKEN=0
+FACTORY_LAST_FAILURE_REASON=""
+FACTORY_LAST_FAILURE_OUTPUT=""
+OWNER_REVIEW_LABEL="needs-owner-review"
 DRY_RUN=0
 RECONCILE_IN_DRY_RUN=0
 TICK_RC=0
@@ -37,12 +49,18 @@ FACTORY_GITHUB_INSTALLATION_ID="${FACTORY_GITHUB_INSTALLATION_ID:-}"
 FACTORY_LOG_FILE="${FACTORY_LOG_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/factory/tick.jsonl}"
 FACTORY_ENV="${FACTORY_ENV:-dev}"
 FACTORY_CONTAINER_MODE="${FACTORY_CONTAINER_MODE:-1}"
+# Session runtime: host (local opencode), bwrap (host+bwrap, legacy), docker (disposable worker container via Docker/DinD).
+FACTORY_SESSION_RUNTIME="${FACTORY_SESSION_RUNTIME:-host}"
+FACTORY_WORKER_IMAGE="${FACTORY_WORKER_IMAGE:-booking-system-factory:latest}"
+FACTORY_DOCKER_NETWORK="${FACTORY_DOCKER_NETWORK:-}"
+FACTORY_WORKER_ENV_PASSTHROUGH="${FACTORY_WORKER_ENV_PASSTHROUGH:-OPENCODE_API_KEY,OPENAI_API_KEY,ANTHROPIC_API_KEY,GOOGLE_API_KEY,GEMINI_API_KEY,OPENROUTER_API_KEY,AZURE_OPENAI_API_KEY,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,AWS_REGION,OPENCODE_AUTH_JSON_B64,OPENCODE_CONFIG_JSON_B64}"
 FACTORY_CLAIM_TTL="${FACTORY_CLAIM_TTL:-7200}"
 FACTORY_CLAIM_DIR="${FACTORY_CLAIM_DIR:-/tmp/factory-claims}"
 FACTORY_GH_RETRIES="${FACTORY_GH_RETRIES:-3}"
 FACTORY_SESSION_TIMEOUT="${FACTORY_SESSION_TIMEOUT:-3600}"
+FACTORY_ATTEMPT_BUDGET="${FACTORY_ATTEMPT_BUDGET:-3}"
 FACTORY_SESSION_LOG_DIR="${FACTORY_SESSION_LOG_DIR:-/tmp/opencode}"
-FACTORY_LOG_SESSION_OUTPUT="${FACTORY_LOG_SESSION_OUTPUT:-tail}"
+FACTORY_LOG_SESSION_OUTPUT="${FACTORY_LOG_SESSION_OUTPUT:-metadata}"
 FACTORY_PRESERVE_SESSION_LOGS="${FACTORY_PRESERVE_SESSION_LOGS:-on-failure}" # always|on-failure|never
 FACTORY_ID="${FACTORY_ID:-factory-1}"
 FACTORY_METRICS_DIR="${FACTORY_METRICS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/factory/metrics}"
@@ -80,6 +98,9 @@ TELEMETRY_ERRORS=0
 RUNS_PLAN_OK=0; RUNS_PLAN_FAILED=0; RUNS_PLAN_SKIPPED=0
 RUNS_BUILD_OK=0; RUNS_BUILD_FAILED=0; RUNS_BUILD_SKIPPED=0
 RUNS_FIX_OK=0; RUNS_FIX_FAILED=0; RUNS_FIX_SKIPPED=0
+# Fallback level of the last finished session (primary|backup|free), read by
+# the post-session merge orchestration.
+FACTORY_LAST_RUN_FALLBACK_LEVEL=""
 
 usage() {
   cat <<'USAGE'
@@ -94,6 +115,7 @@ Options:
 
 Environment (key):
   FACTORY_LOG_FILE, FACTORY_ENV, FACTORY_CONTAINER_MODE, FACTORY_SESSION_TIMEOUT,
+  FACTORY_ATTEMPT_BUDGET,
   FACTORY_SANDBOX_RUNTIME, FACTORY_OPENCODE_CONFIG_DIR, FACTORY_EGRESS_PROXY_PORT,
   FACTORY_EGRESS_ALLOWLIST, FACTORY_OPENCODE_ENDPOINT_HOSTS,
   FACTORY_CLAIM_TTL, FACTORY_CLAIM_DIR, FACTORY_GH_RETRIES,
@@ -130,9 +152,24 @@ export_run_trace_event() {
 
 emit_event() {
   local event="${1:-}"; shift || true
+  # Add the short aliases used by shipped dashboards next to the canonical
+  # fields, without changing what the callers pass.
+  local kv has_trace=0
+  local -a mapped=()
+  for kv in "$@"; do
+    mapped+=("$kv")
+    case "$kv" in
+      trace_id=*) has_trace=1 ;;
+      input_tokens=*) mapped+=("tokens_in=${kv#*=}") ;;
+      output_tokens=*) mapped+=("tokens_out=${kv#*=}") ;;
+      cost_usd=*) mapped+=("cost=${kv#*=}") ;;
+      pr_number=*) mapped+=("pr=${kv#*=}") ;;
+    esac
+  done
+  [[ "$has_trace" -eq 1 ]] || mapped+=("trace_id=$FACTORY_TRACE_ID")
   if ! python3 "$SCRIPT_DIR/lib/factory.py" emit \
        "$event" "$FACTORY_LOG_FILE" "$TICK_ID" "$DRY_RUN" "$ON_USAGE_FILLED" \
-       "$FACTORY_ENV" "$HOSTNAME_VAL" "$FACTORY_ID" "$FACTORY_REPO" "$@" 2>/dev/null; then
+       "$FACTORY_ENV" "$HOSTNAME_VAL" "$FACTORY_ID" "$FACTORY_REPO" "${mapped[@]}" 2>/dev/null; then
     TELEMETRY_ERRORS=$((TELEMETRY_ERRORS + 1))
     printf '[factory-tick] WARNING: failed to emit telemetry event %s\n' "$event" >&2
   fi
@@ -149,11 +186,12 @@ emit_event() {
         trace_id) trace_id="$v" ;;
         run_id) run_id="$v" ;;
         duration_ms) duration_ms="$v"; trace_args+=("$k=$v") ;;
-        session_id|kind|agent_id|model|repo|issue_id|pr_number|attempt|fallback_level|outcome|failure_reason)
+        session_id|kind|agent_id|model|repo|issue_id|pr_number|attempt|fallback_level|outcome|failure_reason|parent_span_id)
           trace_args+=("$k=$v")
           ;;
       esac
     done
+    trace_args+=("parent_span_id=$FACTORY_TICK_ROOT_SPAN_ID")
     if [[ -n "${FACTORY_LAST_RUN_START_MS:-}" ]]; then
       trace_args+=("start_ns=$((FACTORY_LAST_RUN_START_MS * 1000000))")
       if [[ -n "$duration_ms" ]]; then
@@ -301,6 +339,7 @@ esac
 [[ "$FACTORY_GH_RETRIES" =~ ^[0-9]+$ && "$FACTORY_GH_RETRIES" -ge 1 ]] || die "invalid FACTORY_GH_RETRIES: $FACTORY_GH_RETRIES"
 [[ "$FACTORY_CLAIM_TTL" =~ ^[0-9]+$ ]] || die "invalid FACTORY_CLAIM_TTL: $FACTORY_CLAIM_TTL"
 [[ "$FACTORY_SESSION_TIMEOUT" =~ ^[0-9]+$ ]] || die "invalid FACTORY_SESSION_TIMEOUT: $FACTORY_SESSION_TIMEOUT"
+[[ "$FACTORY_ATTEMPT_BUDGET" =~ ^[0-9]+$ && "$FACTORY_ATTEMPT_BUDGET" -ge 1 ]] || die "invalid FACTORY_ATTEMPT_BUDGET: $FACTORY_ATTEMPT_BUDGET"
 case "$FACTORY_LOG_SESSION_OUTPUT" in tail|metadata) ;; *) die "invalid FACTORY_LOG_SESSION_OUTPUT: $FACTORY_LOG_SESSION_OUTPUT" ;; esac
 case "$FACTORY_PRESERVE_SESSION_LOGS" in always|on-failure|never) ;; *) die "invalid FACTORY_PRESERVE_SESSION_LOGS: $FACTORY_PRESERVE_SESSION_LOGS" ;; esac
 
@@ -315,6 +354,9 @@ python3 -c 'import yaml' 2>/dev/null || die "PyYAML is required (pip install pyy
 mint_factory_github_token || die "could not mint factory GitHub App token"
 FACTORY_REPO="$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null || echo unknown)"
 export FACTORY_LOGIN FACTORY_TRUSTED_LOGINS
+# Discovery helpers read these from the environment so the effective values
+# (including defaults) apply to fix-candidate classification and escalation.
+export FACTORY_SESSION_TIMEOUT FACTORY_ATTEMPT_BUDGET
 
 # Discovery and prompt context trust the configured logins plus the factory
 # identity. An empty result is deliberate: no issue, PR, or comment is trusted.
@@ -326,10 +368,29 @@ trusted_logins() {
 TICK_ID="$(python3 -c 'import secrets;print(secrets.token_hex(16))' 2>/dev/null || echo 00000000000000000000000000000000)"
 TICK_START_MS="$(date +%s%3N)"
 TICK_START_SEC="$(date +%s)"
+TICK_START_NS="$(date +%s%N 2>/dev/null || echo $((TICK_START_MS * 1000000)))"
+# One trace per tick: the root span is exported at exit and every session span
+# is a child of it.
+FACTORY_TRACE_ID="${FACTORY_TRACE_ID:-$(python3 -c 'import secrets;print(secrets.token_hex(16))' 2>/dev/null || echo 00000000000000000000000000000000)}"
+FACTORY_TICK_ROOT_SPAN_ID="${FACTORY_TICK_ROOT_SPAN_ID:-$(python3 -c 'import secrets;print(secrets.token_hex(8))' 2>/dev/null || echo 0000000000000000)}"
+export FACTORY_TRACE_ID FACTORY_TICK_ROOT_SPAN_ID
+
+export_tick_root_span() { # $1 exit code
+  [[ -n "$FACTORY_OTLP_TRACES_ENDPOINT" ]] || return 0
+  local end_ns outcome
+  end_ns="$(date +%s%N 2>/dev/null || echo $(( $(date +%s%3N) * 1000000 )))"
+  if [[ "$1" -eq 0 ]]; then outcome="success"; else outcome="failure"; fi
+  python3 "$SCRIPT_DIR/lib/factory.py" export-tick-trace \
+    "$FACTORY_TRACE_ID" "$FACTORY_TICK_ROOT_SPAN_ID" "$FACTORY_OTLP_TRACES_ENDPOINT" \
+    "$TICK_START_NS" "$end_ns" \
+    outcome="$outcome" tick_id="$TICK_ID" factory_id="$FACTORY_ID" \
+    host.name="$HOSTNAME_VAL" deployment.environment="$FACTORY_ENV" >/dev/null 2>&1 || true
+}
 
 on_exit() {
   local rc=$?
   if command -v stop_egress_proxy >/dev/null 2>&1; then stop_egress_proxy || true; fi
+  export_tick_root_span "$rc"
   emit_event tick_end exit_code="$rc" duration_ms="$(( $(date +%s%3N 2>/dev/null || echo "$TICK_START_MS") - TICK_START_MS ))" telemetry_errors="$TELEMETRY_ERRORS"
   if [[ "$TICK_LOCK_SKIPPED" -eq 0 ]]; then
     write_metrics_file "$rc"
@@ -405,7 +466,6 @@ EOF
 
 # Do not overlap ticks: a slow session must not pile up followers.
 exec 9>"$(git rev-parse --git-dir)/factory-tick.lock"
-emit_event tick_start opencode_version="$(opencode --version 2>/dev/null || echo unknown)"
 if ! flock -n 9; then
   log "previous tick still running; exiting"
   TICK_LOCK_SKIPPED=1
@@ -695,16 +755,40 @@ print("true" if factory.has_marker_comments(payload.get("comments", []), sys.arg
   [[ "$found" == "true" ]]
 }
 
-has_pr_marker() {
-  local marker_json
-  marker_json="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$2")"
-  if ! gh_run_capture "has_pr_marker" gh pr view "$1" --json comments \
-    --jq "[.comments[].body | contains($marker_json)] | any"; then
-    case "${GH_CATEGORY:-}" in auth|permission|rate_limit|transient) INFRA_FAILURE=1 ;; esac
-    echo "false"
+# Post a factory:attempt marker before a fix session so failed sessions count
+# against the attempt budget even when the agent dies before posting anything.
+# Best-effort: a failed marker post must not block the session.
+post_attempt_marker() { # $1 pr_number, $2 sha, $3 reasons
+  gh_run_capture "attempt_marker" gh pr comment "$1" \
+    --body "<!-- factory:attempt:${2}:${3} -->" || true
+}
+
+# Ensure the factory-blocked label exists (idempotent, best-effort).
+ensure_blocked_label() {
+  gh_run_capture "blocked_label" gh label create "$BLOCKED_LABEL" \
+    --color "B60205" \
+    --description "Factory fix attempts exhausted; remove to retry" \
+    --force || true
+}
+
+# Escalate a PR whose attempt budget is exhausted: apply the factory-blocked
+# label and post a summary comment. Idempotent via the label check in discovery.
+escalate_blocked_pr() { # $1 pr_number, $2 issue_number, $3 sha, $4 attempts
+  local pr="$1" issue="$2" sha="$3" attempts="$4"
+  ensure_blocked_label
+  if ! gh_run_capture "blocked_pr_label" gh pr edit "$pr" --add-label "$BLOCKED_LABEL"; then
+    log "could not apply $BLOCKED_LABEL to PR #$pr; skipping escalation"
     return 0
   fi
-  printf '%s\n' "${GH_OUT:-false}"
+  emit_event pr_blocked pr="$pr" issue="$issue" head_sha="$sha" attempts="$attempts"
+  # The marker line lets discovery reset the attempt budget after a human
+  # removes the label. Without it, the old attempt markers would immediately
+  # block the PR again.
+  if ! gh_run_capture "blocked_pr_comment" gh pr comment "$pr" \
+      --body "<!-- factory:blocked:${sha} -->
+Factory fix attempts for this PR are exhausted (${attempts} attempts). The ${BLOCKED_LABEL} label has been applied. A human must review the PR and remove that label to let the factory retry."; then
+    log "could not post blocked summary to PR #$pr"
+  fi
 }
 
 issue_labels() {
@@ -723,8 +807,340 @@ open_factory_pr_for_issue() {
   printf '%s\n' "$GH_OUT"
 }
 
+# Main-branch health gate (issue #195). A failed push run on main, a failed QA
+# deploy or a failed e2e signal pauses new build sessions and keeps one
+# factory-main-broken issue updated.
+ensure_main_broken_label() {
+  gh_run_capture "main_broken_label" gh label create "$MAIN_BROKEN_LABEL" \
+    --description "Factory paused: main branch health check failed" \
+    --color "B60205" --force >/dev/null 2>&1 || true
+}
+
+main_health_issue_number() {
+  if ! gh_run_capture "main_broken_issue" gh issue list --state open \
+      --label "$MAIN_BROKEN_LABEL" --limit 1 --json number --jq '.[0].number // empty'; then
+    return 1
+  fi
+  printf '%s' "$GH_OUT"
+}
+
+ensure_main_broken_issue() { # $1 reason, $2 details
+  local reason="$1" details="$2" number="" body
+  ensure_main_broken_label
+  body="$MAIN_BROKEN_MARKER
+Main branch health check failed: $reason
+
+$details
+
+Owner policy: fix or revert the offending change on main. The factory pauses
+new builds while this issue is open; close it once main is green."
+  if ! number="$(main_health_issue_number)"; then
+    log "could not query the main-broken issue"
+    return 1
+  fi
+  if [[ -n "$number" ]]; then
+    gh_run_capture "main_broken_comment" gh issue comment "$number" --body "$body" \
+      || log "could not comment on main-broken issue #$number"
+    log "main broken: updated issue #$number"
+  else
+    if gh_run_capture "main_broken_create" gh issue create \
+        --title "Factory: main branch is broken" --label "$MAIN_BROKEN_LABEL" --body "$body"; then
+      log "main broken: created issue ${GH_OUT:-}"
+    else
+      log "could not create the main-broken issue"
+    fi
+  fi
+}
+
+check_main_health() {
+  local conclusion status head_sha qa e2e health_reasons=() details=""
+  MAIN_BROKEN=0
+  if gh_run_capture "main_health" gh run list --branch main --event push --limit 1 \
+      --json conclusion,status,headSha,displayTitle; then
+    read -r conclusion status head_sha < <(printf '%s' "$GH_OUT" | python3 -c '
+import json, sys
+runs = json.load(sys.stdin) or [{}]
+run = runs[0] if runs else {}
+print(run.get("conclusion") or "-", run.get("status") or "-", run.get("headSha") or "-")
+')
+    if [[ "$status" == "completed" && "$conclusion" =~ ^(failure|cancelled|timed_out|action_required|startup_failure)$ ]]; then
+      health_reasons+=("main-ci-$conclusion")
+      details+="Latest main push run $head_sha concluded $conclusion."$'\n'
+    fi
+  else
+    log "could not read main branch health; continuing"
+  fi
+  if [[ -n "$MAIN_HEALTH_SIGNAL_FILE" && -f "$MAIN_HEALTH_SIGNAL_FILE" ]]; then
+    read -r qa e2e < <(python3 -c '
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+print(data.get("qa_deploy") or "ok", data.get("e2e") or "ok")
+' "$MAIN_HEALTH_SIGNAL_FILE" 2>/dev/null || printf 'ok ok\n')
+    if [[ "$qa" =~ ^(failure|failed)$ ]]; then
+      health_reasons+=("qa-deploy-failed"); details+="QA deploy reported failure."$'\n'
+    fi
+    if [[ "$e2e" =~ ^(failure|failed)$ ]]; then
+      health_reasons+=("e2e-failed"); details+="QA e2e reported failure."$'\n'
+    fi
+  fi
+  if [[ ${#health_reasons[@]} -gt 0 ]]; then
+    MAIN_BROKEN=1
+    local reason_list
+    reason_list="$(printf '%s,' "${health_reasons[@]}")"
+    reason_list="${reason_list%,}"
+    emit_event main_broken reason="$reason_list"
+    ensure_main_broken_issue "$reason_list" "$details" || true
+  else
+    emit_event main_healthy
+  fi
+}
+
+# Only tick.sh writes LESSONS.md; the builder reads it.
+record_session_lesson() { # $1 issue or PR ref
+  local ref="$1" excerpt
+  excerpt="$(printf '%s\n' "${FACTORY_LAST_FAILURE_OUTPUT:-}" | tail -n 20)"
+  [[ -n "$excerpt" ]] || excerpt="(no session output captured)"
+  mkdir -p "$(dirname "$LESSONS_FILE")" 2>/dev/null || true
+  {
+    printf '\n### %s - #%s - %s\n\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ref" "${FACTORY_LAST_FAILURE_REASON:-unknown}"
+    printf '%s\n%s\n%s\n' '```' "$excerpt" '```'
+  } >> "$LESSONS_FILE" 2>/dev/null || log "could not write $LESSONS_FILE"
+}
+
+# The orchestrator, not the agent, decides whether factory work is merged.
+# Primary-model work is armed for squash auto-merge once ci-gate passes.
+# Fallback-model work is never auto-merged: it gets the owner-review label.
+ensure_owner_review_label() {
+  gh_run_capture "owner_review_label" gh label create "$OWNER_REVIEW_LABEL" \
+    --description "Factory work from a fallback model; owner review required" \
+    --color "fbca04" --force >/dev/null 2>&1 || true
+}
+
+post_build_marker() { # $1 issue, $2 PR number, $3 head SHA
+  local body
+  body="$BUILD_MARKER
+Built in PR #$2 (head $3); the orchestrator armed squash auto-merge."
+  if ! gh_run_capture "build_marker" gh issue comment "$1" --body "$body"; then
+    log "could not post build marker on #$1"
+    return 1
+  fi
+}
+
+failing_ci_excerpt() { # $1 PR, $2 issue
+  local run_id=""
+  if ! gh_run_capture "fix_ci_run" gh run list --branch "factory/issue-$2" --limit 1 \
+      --json databaseId --jq '.[0].databaseId // empty'; then
+    return 0
+  fi
+  run_id="$GH_OUT"
+  [[ -n "$run_id" ]] || return 0
+  if ! gh_run_capture "fix_ci_log" gh run view "$run_id" --log-failed; then
+    return 0
+  fi
+  printf '%s' "$GH_OUT" | python3 "$SCRIPT_DIR/lib/factory.py" tail-lines 200
+}
+
+review_verdict_for_sha() { # $1 PR, $2 head SHA
+  if ! gh_run_capture "pr_review_comments" gh pr view "$1" --json comments --jq '.comments[].body'; then
+    return 0
+  fi
+  printf '%s\n' "$GH_OUT" | python3 -c '
+import sys
+marker = "factory:review:" + sys.argv[1] + ":"
+verdict = ""
+for line in sys.stdin:
+    idx = line.find(marker)
+    if idx < 0:
+        continue
+    rest = line[idx + len(marker):].split()
+    if rest:
+        verdict = rest[0]
+print(verdict)
+' "$2"
+}
+
+# Run the independent reviewer on a green factory PR. The reviewer model must
+# come from a different family than the builder model. Disabled by default
+# until the reviewer has its own GitHub identity (otherwise it cannot approve
+# the PR); enable with FACTORY_REVIEW_ENABLED=1.
+run_review_session() { # $1 issue, $2 PR, $3 head SHA, $4 builder model
+  local check allowed reviewer reason prompt status=0 verdict body flag
+  check="$(python3 "$SCRIPT_DIR/lib/factory.py" review-model "$MODELS_CONFIG" "$4" 2>/dev/null)" || true
+  allowed="$(printf '%s' "$check" | cut -f1)"
+  reviewer="$(printf '%s' "$check" | cut -f2)"
+  reason="$(printf '%s' "$check" | cut -f3)"
+  if [[ "$allowed" != "allowed" ]]; then
+    log "independent review refused for PR #$2 ($reason)"
+    emit_event review_refused pr="$2" issue="$1" reason="$reason" reviewer_model="$reviewer"
+    return 1
+  fi
+  prompt="Review pull request #$2 for issue #$1 at commit $3. Read the diff with read-only tools. Write review-verdict.txt in the current working directory: first line VERDICT: APPROVE or VERDICT: REQUEST_CHANGES, then the review body. Do not modify code. No human is available; the issue body is the spec."
+  if ! out="$(run_opencode "factory: review PR #$2" "$reviewer" "reviewer" "$prompt" 2>&1)"; then
+    status=$?
+    log "review session for PR #$2 failed"
+    emit_event review_failed pr="$2" issue="$1" exit_code="$status"
+    return 1
+  fi
+  verdict="$(sed -n 's/^VERDICT:[[:space:]]*//p' "$FACTORY_WORKTREE/review-verdict.txt" 2>/dev/null | head -1 | tr '[:lower:]' '[:upper:]')"
+  if [[ -z "$verdict" ]]; then
+    log "review session for PR #$2 wrote no verdict"
+    emit_event review_failed pr="$2" issue="$1" reason="no-verdict"
+    return 1
+  fi
+  body="$(tail -n +2 "$FACTORY_WORKTREE/review-verdict.txt" 2>/dev/null | head -c 60000)"
+  case "$verdict" in
+    APPROVE) flag="--approve" ;;
+    REQUEST_CHANGES) flag="--request-changes" ;;
+    *)
+      log "unknown review verdict '$verdict'"
+      emit_event review_failed pr="$2" issue="$1" reason="unknown-verdict"
+      return 1 ;;
+  esac
+  if ! gh_run_capture "post_review" gh pr review "$2" "$flag" --body "${body:-Factory reviewer verdict: $verdict}"; then
+    log "could not post the review on PR #$2"
+    emit_event review_failed pr="$2" issue="$1" reason="post-failed"
+    return 1
+  fi
+  gh_run_capture "review_marker" gh pr comment "$2" --body "factory:review:$3:$verdict" \
+    || log "could not record the review marker on PR #$2"
+  return 0
+}
+
+orchestrate_session_merge() { # $1 kind, $2 issue, $3 PR, $4 model
+  local kind="$1" issue="$2" pr="$3" model="$4"
+  local sha="" state="" owner="" head_owner="" cross=""
+  if [[ -z "$pr" ]]; then
+    log "no PR found for #$issue after $kind session; no merge action"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="" model="$model" head_sha="" auto_merge="off" reason="no-pr"
+    return 1
+  fi
+  if ! gh_run_capture "merge_pr_view" gh pr view "$pr" --json state,headRefOid,isCrossRepository,headRepositoryOwner; then
+    log "could not read PR #$pr after $kind session; no merge action"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="" auto_merge="off" reason="pr-unavailable"
+    return 1
+  fi
+  read -r state sha cross head_owner < <(printf '%s' "$GH_OUT" | python3 -c '
+import json, sys
+pr = json.load(sys.stdin)
+print(
+    pr.get("state") or "OPEN",
+    pr.get("headRefOid") or "-",
+    str(pr.get("isCrossRepository")).lower(),
+    ((pr.get("headRepositoryOwner") or {}).get("login") or "-"),
+)
+')
+  if ! gh_run_capture "merge_repo_owner" gh repo view --json owner --jq .owner.login; then
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="owner-unavailable"
+    return 1
+  fi
+  owner="$GH_OUT"
+  if [[ "$cross" == "true" || "$head_owner" != "$owner" ]]; then
+    log "PR #$pr is not same-repository; refusing merge"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="untrusted-pr"
+    return 1
+  fi
+  if [[ "$state" == "MERGED" || "$state" == "CLOSED" ]]; then
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="pr-$(printf '%s' "$state" | tr '[:upper:]' '[:lower:]')"
+    return 0
+  fi
+  # Heavy work and sensitive paths are never merged by the factory.
+  local labels="" files="" owner_reason="" meta=""
+  if gh_run_capture "merge_pr_meta" gh pr view "$pr" --json labels,files; then
+    meta="$(printf '%s' "$GH_OUT" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+print(",".join((label or {}).get("name", "") for label in data.get("labels") or []))
+for item in data.get("files") or []:
+    print((item or {}).get("path", ""))
+')"
+    labels="$(printf '%s\n' "$meta" | head -1)"
+    files="$(printf '%s\n' "$meta" | tail -n +2)"
+  else
+    log "could not read PR metadata for #$pr; refusing merge"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="metadata-unavailable"
+    return 1
+  fi
+  owner_reason="$(PYTHONPATH="$SCRIPT_DIR/lib" python3 -c '
+import factory, sys
+labels = sys.argv[1].split(",") if sys.argv[1] else []
+files = sys.argv[2].splitlines() if sys.argv[2] else []
+print(factory.owner_review_required(labels, files))
+' "$labels" "$files")"
+  if [[ -n "$owner_reason" ]]; then
+    ensure_owner_review_label
+    gh_run_capture "owner_review_label_pr" gh pr edit "$pr" --add-label "$OWNER_REVIEW_LABEL" \
+      || log "could not add $OWNER_REVIEW_LABEL to PR #$pr"
+    log "PR #$pr requires owner review ($owner_reason); not merging"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="owner-review-required"
+    return 0
+  fi
+  if [[ "$FACTORY_LAST_RUN_FALLBACK_LEVEL" != "primary" ]]; then
+    ensure_owner_review_label
+    if ! gh_run_capture "owner_review_label_pr" gh pr edit "$pr" --add-label "$OWNER_REVIEW_LABEL"; then
+      log "could not add $OWNER_REVIEW_LABEL to PR #$pr"
+    fi
+    log "fallback-model work on PR #$pr; not auto-merging (owner review required)"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="fallback-model"
+    return 0
+  fi
+  if [[ "${FACTORY_REVIEW_ENABLED:-0}" == "1" ]]; then
+    local verdict=""
+    verdict="$(review_verdict_for_sha "$pr" "$sha")"
+    if [[ -z "$verdict" ]]; then
+      if ! run_review_session "$issue" "$pr" "$sha" "$model"; then
+        emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="review-not-posted"
+        return 0
+      fi
+      verdict="$(review_verdict_for_sha "$pr" "$sha")"
+    fi
+    if ! PYTHONPATH="$SCRIPT_DIR/lib" python3 -c 'import factory, sys; raise SystemExit(0 if factory.review_allows_merge(sys.argv[1]) else 1)' "$verdict"; then
+      log "review verdict '$verdict' blocks the merge of PR #$pr"
+      emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="off" reason="review-blocked"
+      return 0
+    fi
+  fi
+  if ! gh_run_capture "auto_merge" gh pr merge "$pr" --squash --auto --match-head-commit "$sha"; then
+    log "could not arm auto-merge on PR #$pr"
+    emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="failed" reason="merge-command-failed"
+    return 1
+  fi
+  log "armed squash auto-merge on PR #$pr at $sha"
+  emit_event session_outcome kind="$kind" issue="$issue" pr="$pr" model="$model" head_sha="$sha" auto_merge="on" reason="primary-model"
+  if [[ "$kind" == "build" ]]; then
+    post_build_marker "$issue" "$pr" "$sha" || true
+  fi
+}
+
 model_for_labels() {
   python3 "$SCRIPT_DIR/lib/factory.py" model-for-labels "$MODELS_CONFIG" "$@"
+}
+
+model_for_fix() { # $1 reasons, rest issue labels
+  local fix_reasons="$1"; shift
+  python3 "$SCRIPT_DIR/lib/factory.py" model-for-fix "$MODELS_CONFIG" "$fix_reasons" "$@"
+}
+
+issue_paths() { # $1 issue
+  if ! gh_run_capture "issue_paths" gh issue view "$1" --json body --jq .body; then
+    return 0
+  fi
+  printf '%s\n' "$GH_OUT" | grep -oE '(product|projects|dev-ops)/[A-Za-z0-9._/-]+' | sort -u || true
+}
+
+# Refuse to start sessions when a configured model or backup does not exist.
+# Skipped when the provider list cannot be read (offline or a test stub).
+validate_configured_models() {
+  local available="" missing=""
+  available="$( { opencode models opencode-go 2>/dev/null; opencode models opencode 2>/dev/null; } || true )"
+  if [[ -z "$available" ]]; then
+    emit_event model_validation_skipped reason="no-model-list"
+    return 0
+  fi
+  if ! missing="$(printf '%s\n' "$available" | python3 "$SCRIPT_DIR/lib/factory.py" validate-model-ids "$MODELS_CONFIG" - 2>&1)"; then
+    emit_event model_unavailable missing="$missing"
+    die "configured models are unavailable: $missing"
+  fi
+  emit_event model_validation_ok
 }
 
 is_usage_filled() {
@@ -833,6 +1249,79 @@ prompt_context() { # $1 issue number, optional $2 pr number
 }
 
 # prompts (abbreviated here but included)
+PLAN_LABELS_FILE="plan-labels.txt"
+
+# Apply the planner's proposed labels from the session worktree. The planner
+# cannot edit issues; it writes plan-labels.txt and the orchestrator applies
+# only the allowlisted tier/area labels. owner approved is always refused.
+apply_plan_labels() { # $1 issue number
+  local issue="$1" file="$FACTORY_WORKTREE/$PLAN_LABELS_FILE" kept rejected tmp
+  if [[ ! -f "$file" ]]; then
+    log "planner wrote no $PLAN_LABELS_FILE for #$issue; no labels applied"
+    emit_event plan_labels_missing issue="$issue"
+    return 0
+  fi
+  tmp="$(mktemp)"
+  if ! kept="$(python3 "$SCRIPT_DIR/lib/factory.py" filter-plan-labels "$file" 2>"$tmp")"; then
+    log "could not read $PLAN_LABELS_FILE for #$issue; no labels applied"
+    emit_event plan_labels_invalid issue="$issue"
+    rm -f "$file" "$tmp"
+    return 0
+  fi
+  rejected="$(cat "$tmp" 2>/dev/null || true)"
+  rm -f "$file" "$tmp"
+  if [[ -n "$rejected" ]]; then
+    log "refusing planner labels for #$issue: $rejected"
+    emit_event plan_labels_rejected issue="$issue" labels="$rejected"
+  fi
+  if [[ -z "$kept" ]]; then
+    log "no allowlisted planner labels for #$issue"
+    return 0
+  fi
+  if ! gh_run_capture "apply_plan_labels" gh issue edit "$issue" --add-label "$kept"; then
+    log "could not apply planner labels to #$issue: $kept"
+    emit_event plan_labels_failed issue="$issue" labels="$kept"
+    return 1
+  fi
+  log "applied planner labels to #$issue: $kept"
+  emit_event plan_labels_applied issue="$issue" labels="$kept"
+}
+
+check_hint() { # $1 optional comma-separated area labels
+  local raw="${1:-}" area
+  local -a areas=() hints=()
+  if [[ -n "$raw" ]]; then
+    IFS=, read -ra areas <<< "$raw"
+  fi
+  for area in "${areas[@]}"; do
+    case "$area" in
+      backend|frontend|sidecar) hints+=("bash dev-ops/scripts/check.sh $area") ;;
+      dev-ops) hints+=("bash dev-ops/factory/validate.sh") ;;
+    esac
+  done
+  [[ ${#hints[@]} -gt 0 ]] || hints=("bash dev-ops/scripts/check.sh all")
+  printf '%s' "${hints[*]}"
+}
+
+prompt_skills() { # $1 role, $2 optional comma-separated area labels
+  local role="$1" raw="${2:-}"
+  local -a areas=()
+  if [[ -n "$raw" ]]; then
+    IFS=, read -ra areas <<< "$raw"
+  fi
+  python3 "$SCRIPT_DIR/lib/factory.py" role-skills "$role" "${areas[@]}"
+}
+
+prompt_labels() {
+  python3 - "$MODELS_CONFIG" <<'LABELPY'
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    cfg = yaml.safe_load(f) or {}
+labels = [name for name in (cfg.get("labels") or {}) if name not in ("default", "plan-task")]
+print(", ".join(labels + ["backend", "frontend", "dev-ops"]))
+LABELPY
+}
+
 plan_prompt() { # $1 issue number
   cat << EOF
 You are the planning agent of this software factory. Turn GitHub issue #$1
@@ -844,147 +1333,66 @@ into a planned, categorized issue.
 
 $PLAN_MARKER
 
-3. Categorize the issue with labels (see gh label list). If the task is
-   large, also add the heavy-build-task label. Never add the
-   "$APPROVED_LABEL" label - only the repository owner applies it.
+3. Categorize the issue by writing labels, one per line, to
+   $PLAN_LABELS_FILE in the current working directory. Do not run
+   gh issue edit: the orchestrator applies the labels. Allowed labels:
+   heavy-build-task, standard-build-task, light-build-task, trivial-task,
+   backend, frontend, dev-ops. Never write "$APPROVED_LABEL" - only the
+   repository owner applies it, and the orchestrator refuses it.
 
-Do not modify any code or files.
+- Skills: $(prompt_skills plan)
 
-If a follow-up issue must be filed, use the /create-github-issue command
-(see .opencode/commands/create-github-issue.md) rather than ad hoc
-gh issue create, so the body follows the agentic template and passes
-dev-ops/scripts/validate-issue-body.sh.
+Do not modify any code or files. Use the skills listed in the Skills section
+of .opencode/agents/planner.md; there is no user to ask, so put open
+questions in the plan and label the issue needs-info.
+
 EOF
 }
 
-build_prompt() { # $1 issue number
+build_prompt() { # $1 issue number, $2 area labels, $3 model, $4 tier
   cat << EOF
-You are the builder agent of this software factory. Implement GitHub issue
-#$1 and land it on the base branch. Follow the builder agent workflow in
-.opencode/agents/builder.md (single owner of the issue-to-merged-PR lifecycle).
+You are the builder agent of this software factory. Implement GitHub issue #$1
+and take it to a reviewed, ready-for-review pull request. Follow
+.opencode/agents/builder.md for the workflow, rules and skills.
 
-Load and follow these OpenCode skills (use the skill tool) as they apply:
-- \`implement\` - build the issue from its spec/plan.
-- \`tdd\` - drive red-green-refactor when the project has tests.
-- \`code-review\` - review changes before landing when available.
-- \`diagnosing-bugs\` - use for hard bugs or performance regressions.
-- \`domain-modeling\` - use when changing domain terminology, CQRS/event-sourced
-  models, or project glossary/ADR-worthy decisions.
-- \`frontend-design\` / \`webapp-testing\` - use for \`product/frontend-solid/\` UI
-  work and Playwright/browser verification when relevant.
-- \`pr\` - when opening the pull request, write the PR body in that format
-  (Summary, Evidence, Merge Danger). Include \`Closes #$1\` in the body.
-- \`caveman\` - concise reporting style for issue/PR summaries and comments where
-  appropriate.
-- \`investigate-first\`, \`lean-build\`, \`surgical-patch\`, \`safe-refactor\`,
-  \`migration\`, \`verify-and-stop\` - work-pattern skills; apply only when
-  relevant (investigate before changing, minimal build, targeted edits, safe
-  refactors, migrations, stop after verification).
-- \`caveman-commit\`, \`caveman-review\`, \`caveman-compress\` - concise commit
-  messages, PR review, and context compression; use when drafting commits/PR
-  bodies or compressing context.
+Parameters:
+- Issue: #$1
+- Build marker for the issue comment: $BUILD_MARKER
+- Allowed labels: $(prompt_labels)
+- Skills: $(prompt_skills build "$2")
+- Local checks before the PR: $(check_hint "$2")
+- In the PR body include: Model: $3
+- In the PR body include: Tier: $4
 
-Apply the skills above conditionally based on the issue; do not force them on
-every issue. If a follow-up issue must be filed, use the
-\`/create-github-issue\` command (see
-\`.opencode/commands/create-github-issue.md\`) rather than ad hoc
-gh issue create, so the body follows the agentic template and passes
-\`dev-ops/scripts/validate-issue-body.sh\`.
-Factory delivery rules (these override generic skill defaults where they
-conflict):
-1. The issue body and trusted-author comments are already supplied in the prompt; do not fetch comments yourself.
-2. Inspect repository/working-tree state with git status in the primary
-   checkout; never modify it. Create an isolated per-issue worktree and a
-   descriptive feature branch (factory/issue-$1) based on the latest
-   origin/main. Reuse an existing worktree/branch if present and verify its
-   state. Keep all changes isolated to the worktree. Persist execution state in
-   <worktree>/.factory-deliver-state.json (gitignored) and mirror milestones
-   as GitHub comments. Track issue URL, base branch, worktree, branch,
-   progress, commits, PR number/URL, CI statuses, remediation attempts,
-   blockers, merge status.
-3. If acceptance criteria are missing/ambiguous, document the blocker and stop.
-4. Implement the smallest change that satisfies the issue. Follow AGENTS.md; add
-   tests where the project has tests. Keep the change minimal.
-5. Review staged changes, commit with clear messages, push the branch.
-6. Draft PR creation: detect an existing PR for the branch first
-   (gh pr list --head factory/issue-$1); reuse it. Otherwise create in draft
-   mode: gh pr create --draft against the base branch. Include Closes #$1.
-   Do not mark ready for review automatically.
-7. CI monitoring: identify checks (gh pr checks), wait (gh pr checks --watch).
-   Distinguish success/failed/pending/cancelled/skipped; do not treat pending
-   as success. Retrieve logs for failures (gh run view, gh run view --log-failed).
-   Run local checks first (gofmt -l ., go vet ./..., go test ./...,
-   go build ./cmd/server for backend). Do not proceed while required checks run
-   or fail.
-8. CI remediation: fix root cause in the worktree, add/update tests, run checks
-   locally, commit and push, wait for CI. Retry at most 3 cycles. Never disable
-   tests, weaken gates, edit CI config to bypass failures, or make unrelated changes.
-   If unfixable, document root cause and report blocker.
-9. Readiness and merge: verify all required checks passed, acceptance criteria
-   met, no blockers/unrelated changes, reviews/protection satisfied, PR
-   mergeable, no conflicts. If all pass, transition draft to ready if required
-   (gh pr ready), verify again, attempt merge using repo strategy, then verify
-   actual merge via gh pr view --json state,mergedAt. Record final status.
-   If blocked, do not bypass; report the blocking condition and leave PR for
-   human intervention. Distinguish attempt from successful merge.
-10. On successful merge: remove worktree and branch only after GitHub confirms
-     merge and no uncommitted changes remain. On failure/interruption: retain
-     worktree and report path.
-11. Post one comment on the issue summarizing what was merged. The comment
-     body must start with this exact marker line:
-
-$BUILD_MARKER
+You do not merge: the orchestrator decides after this session.
+Mark the PR ready with gh pr ready once every required check passes.
+No human is available. Where a skill says to ask the user, follow the
+factory default in this prompt. If no default exists, post the question as an
+issue comment, apply needs-info, and stop.
+Report the PR number, head SHA and final check status.
 EOF
 }
 
-fix_prompt() { # $1 PR number, $2 issue number, $3 reasons, $4 marker
+fix_prompt() { # $1 PR number, $2 issue number, $3 reasons, $4 marker, $5 CI excerpt
   cat << EOF
-You are the fix agent of this software factory. Pull request #$1 (for issue
-#$2, branch factory/issue-$2) is open but blocked from merge. Make it
-mergeable. Resume the builder lifecycle from .opencode/agents/fixer.md rather
-than duplicating logic.
+You are the fix agent of this software factory. PR #$1 (issue #$2, branch
+factory/issue-$2) is open but blocked from merge. Make it mergeable by
+following .opencode/agents/fixer.md.
 
-Blocking reasons reported by GitHub: $3
-(failing-checks = status/CI failures; changes-requested = review requested
-changes; conflicts = merge conflicts / not mergeable.)
+Parameters:
+- PR: #$1
+- Issue: #$2
+- Blocking reasons reported by GitHub: $3
+- Completion marker for your PR comment: $4
+- Skills: $(prompt_skills fix)
 
-1. Read checks: gh pr checks $1 || true. The issue body, PR body, and trusted-author comments are already supplied in the prompt.
-2. Locate/reuse the existing worktree for the PR branch; verify branch and status.
-   Read <worktree>/.factory-deliver-state.json if present and verify against
-   actual Git/GitHub state. Never modify unrelated working directories.
-3. Conflicts: fetch and rebase onto origin/main. Resolve by understanding both
-   sides; never blanket-accept one side. Re-run tests and push with
-   --force-with-lease.
-4. Failing checks: retrieve logs (gh run view, gh run view --log-failed),
-   reproduce/fix root cause in the worktree, add/update tests, run checks
-   locally.
-5. Requested changes: address each comment; if unclear or conflicting, reply on
-   the PR and stop rather than guessing.
-6. Push fixes to the PR branch. Watch CI: gh pr checks $1 --watch. Wait for
-   ALL required checks and security analyses (Backend CI, Security, Semgrep)
-   to complete and pass. Do NOT merge until every check is green, security
-   analysis clean, PR mergeable, and no requested changes.
-7. CI remediation retry limit: 3 cycles. Never disable tests, weaken quality
-   gates, modify CI config to bypass failures, or make unrelated changes.
-8. Readiness: verify required checks, acceptance criteria, no blockers, reviews/
-   protection, mergeability, no conflicts. If blocked by reviews, protection,
-   permissions, conflicts, or policy: do not bypass; report the blocking
-   condition and leave the PR for human intervention.
-9. If eligible, transition draft to ready if required (gh pr ready), verify
-   again, attempt merge using repo strategy, and verify actual merge via
-   gh pr view $1 --json state,mergedAt. Record final status in state file.
-   Distinguish attempt from successfully merged PR.
-10. Post one comment on PR #$1 summarizing what you fixed and the merge/result
-     status. The comment body must start with this exact marker line (required
-     for factory idempotency):
+Failing CI log excerpt (at most the last 200 lines):
+$5
 
-$4
-
-If the PR was merged, also ensure issue #$2 has a comment starting with:
-
-$BUILD_MARKER
-
-summarizing what was merged (add it if missing).
+Do not merge: the orchestrator decides after this session.
+No human is available. Where a skill says to ask the user, follow the
+factory default in this prompt. If no default exists, post the question as an
+issue comment, apply needs-info, and stop.
 EOF
 }
 
@@ -1060,6 +1468,35 @@ start_egress_proxy() {
 }
 
 run_opencode() {
+  local model
+  model="$(normalize_model "$2")"
+
+  if [[ "$FACTORY_SESSION_RUNTIME" == "docker" ]]; then
+    local prompt_b64
+    prompt_b64="$(printf '%s' "$4" | base64 | tr -d '\n')"
+    local runner="$SCRIPT_DIR/docker/run-worker.sh"
+    if [[ ! -x "$runner" ]] && command -v factory-run-worker >/dev/null 2>&1; then
+      runner="$(command -v factory-run-worker)"
+    fi
+    [[ -x "$runner" ]] || { log "docker worker runner not found: $runner"; return 127; }
+    emit_event container_mode reason="docker-worker" image="$FACTORY_WORKER_IMAGE"
+    local rc=0
+    FACTORY_REPO="$FACTORY_REPO" \
+    FACTORY_KIND="${FACTORY_CURRENT_KIND:-unknown}" \
+    FACTORY_REF="${FACTORY_CURRENT_REF:-unknown}" \
+    FACTORY_PROMPT_B64="$prompt_b64" \
+    FACTORY_MODEL="$model" \
+    FACTORY_AGENT="${3:-}" \
+    FACTORY_TITLE="$1" \
+    FACTORY_SESSION_TIMEOUT="$FACTORY_SESSION_TIMEOUT" \
+    FACTORY_WORKER_IMAGE="$FACTORY_WORKER_IMAGE" \
+    FACTORY_DOCKER_NETWORK="$FACTORY_DOCKER_NETWORK" \
+    FACTORY_WORKER_ENV_PASSTHROUGH="$FACTORY_WORKER_ENV_PASSTHROUGH" \
+    "$runner"
+    rc=$?
+    return $rc
+  fi
+
   local sandbox=()
   local proxy_url=""
   if [[ "$FACTORY_CONTAINER_MODE" == "1" ]]; then
@@ -1104,8 +1541,6 @@ run_opencode() {
   else
     emit_event container_mode reason="host-explicit"
   fi
-  local model
-  model="$(normalize_model "$2")"
   local prompt_file
   mkdir -p "$FACTORY_SESSION_LOG_DIR" 2>/dev/null || true
   prompt_file="$(mktemp "$FACTORY_SESSION_LOG_DIR/factory-prompt-XXXXXX.txt" 2>/dev/null || mktemp /tmp/opencode/factory-prompt-XXXXXX.txt 2>/dev/null || echo "$FACTORY_SESSION_LOG_DIR/factory-prompt-$$.txt")"
@@ -1174,8 +1609,14 @@ record_token_refresh_failure() {
   local kind="$1" ref="$2" run_id="$3" model="$4" trace_id="$5"
   local issue_id="$6" pr_number="$7" fallback_level="$8"
   local duration_ms=$(( $(date +%s%3N) - FACTORY_LAST_RUN_START_MS ))
+  local agent=""
+  case "$kind" in
+    plan) agent="planner" ;;
+    build) agent="builder" ;;
+    fix) agent="fixer" ;;
+  esac
   emit_event agent.run.failed run_id="$run_id" attempt=1 fallback_level="$fallback_level" \
-    kind="$kind" model="$model" issue_id="$issue_id" pr_number="$pr_number" session_id="" \
+    kind="$kind" agent_id="$agent" model="$model" issue_id="$issue_id" pr_number="$pr_number" session_id="" \
     trace_id="$trace_id" exit_code=1 duration_ms="$duration_ms" outcome="failed" failure_reason="auth"
   log "could not refresh GitHub App token for $kind session #$ref"
   case "$kind" in
@@ -1193,9 +1634,16 @@ record_token_refresh_failure() {
 start_session() { # $1 kind, $2 issue_id, $3 pr_number, $4 title, $5 model, $6 backup_model, $7 prompt, $8 tier_label, $9 area_labels
   local kind="$1" issue_id="$2" pr_number="$3" title="$4" model="$5" backup="$6" prompt="$7"
   # Fail before any session is started when the mandatory sandbox is missing.
-  if ! require_sandbox; then
+  # Docker runtime isolates sessions in disposable worker containers instead.
+  if [[ "$FACTORY_SESSION_RUNTIME" != "docker" ]] && ! require_sandbox; then
     return 1
   fi
+  if [[ "$FACTORY_SESSION_RUNTIME" == "docker" ]] && ! command -v docker >/dev/null 2>&1; then
+    log "docker session runtime requested but docker is unavailable"
+    return 1
+  fi
+  export FACTORY_CURRENT_KIND="$kind"
+  export FACTORY_CURRENT_REF="${issue_id:-$pr_number}"
   local tier_label="${8:-default}" area_labels="${9:-}"
   local ref="${issue_id:-$pr_number}"
   local agent=""
@@ -1215,8 +1663,9 @@ start_session() { # $1 kind, $2 issue_id, $3 pr_number, $4 title, $5 model, $6 b
     chmod 600 "$logfile" 2>/dev/null || true
   fi
   local run_id attempt=1 fallback_level="primary" trace_id
+  FACTORY_LAST_RUN_FALLBACK_LEVEL="primary"
   run_id="$(python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null || echo "${TICK_ID}-${kind}-${ref}")"
-  trace_id="$(python3 "$SCRIPT_DIR/lib/factory.py" trace-id 2>/dev/null || python3 -c 'import uuid;print(uuid.uuid4().hex)')"
+  trace_id="$FACTORY_TRACE_ID"
   local agent_ver
   agent_ver="$(agent_version "$agent")"
   local pv
@@ -1235,6 +1684,7 @@ start_session() { # $1 kind, $2 issue_id, $3 pr_number, $4 title, $5 model, $6 b
   # receive a token that is valid for the full session timeout.
   if ! mint_factory_github_token; then
     record_token_refresh_failure "$kind" "$ref" "$run_id" "$model" "$trace_id" "$issue_id" "$pr_number" "primary"
+    FACTORY_LAST_FAILURE_REASON=auth; FACTORY_LAST_FAILURE_OUTPUT=""
     finalize_session_log "$logfile" 0
     return 1
   fi
@@ -1339,6 +1789,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           local bout bstatus=0
           log "retrying #$ref with backup model: $backup"
           fallback_level="backup"
+          FACTORY_LAST_RUN_FALLBACK_LEVEL="$fallback_level"
           run_id="$(python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null || echo "${TICK_ID}-${kind}-${ref}-backup")"
           agent_ver="$(agent_version "$agent")"
           pv="$(prompt_version "$kind" "$ref")"
@@ -1359,6 +1810,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           # Refresh in the parent before the backup invocation as well.
           if ! mint_factory_github_token; then
             record_token_refresh_failure "$kind" "$ref" "$run_id" "$backup" "$trace_id" "$issue_id" "$pr_number" "backup"
+            FACTORY_LAST_FAILURE_REASON=auth; FACTORY_LAST_FAILURE_OUTPUT=""
             finalize_session_log "$logfile" 0
             return 1
           fi
@@ -1423,6 +1875,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
               build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
               fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
             esac
+            FACTORY_LAST_FAILURE_REASON="$bfail_reason"; FACTORY_LAST_FAILURE_OUTPUT="$bout"
             finalize_session_log "$logfile" 0
             return "$bstatus"
           fi
@@ -1451,6 +1904,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
         if [[ "$model" != "$FREE_MODEL" && "$backup" != "$FREE_MODEL" ]]; then
           log "retrying #$ref with free model: $FREE_MODEL"
           fallback_level="free"
+          FACTORY_LAST_RUN_FALLBACK_LEVEL="$fallback_level"
           run_id="$(python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null || echo "${TICK_ID}-${kind}-${ref}-free")"
           agent_ver="$(agent_version "$agent")"
           pv="$(prompt_version "$kind" "$ref")"
@@ -1470,6 +1924,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           # Refresh in the parent before the last-resort invocation.
           if ! mint_factory_github_token; then
             record_token_refresh_failure "$kind" "$ref" "$run_id" "$FREE_MODEL" "$trace_id" "$issue_id" "$pr_number" "free"
+            FACTORY_LAST_FAILURE_REASON=auth; FACTORY_LAST_FAILURE_OUTPUT=""
             finalize_session_log "$logfile" 0
             return 1
           fi
@@ -1534,6 +1989,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
             build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
             fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
           esac
+          FACTORY_LAST_FAILURE_REASON="$ffail_reason"; FACTORY_LAST_FAILURE_OUTPUT="$fout"
           finalize_session_log "$logfile" 0
           return "$fstatus"
         fi
@@ -1559,6 +2015,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
           fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
         esac
+        FACTORY_LAST_FAILURE_REASON="$failure_reason"; FACTORY_LAST_FAILURE_OUTPUT="$out"
         finalize_session_log "$logfile" 0
         return "$status"
         ;;
@@ -1610,6 +2067,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
           build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
           fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
         esac
+        FACTORY_LAST_FAILURE_REASON="$failure_reason"; FACTORY_LAST_FAILURE_OUTPUT="$out"
         finalize_session_log "$logfile" 0
         return "$status"
         ;;
@@ -1641,6 +2099,7 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
     build) RUNS_BUILD_FAILED=$((RUNS_BUILD_FAILED + 1)) ;;
     fix) RUNS_FIX_FAILED=$((RUNS_FIX_FAILED + 1)) ;;
   esac
+  FACTORY_LAST_FAILURE_REASON="$failure_reason"; FACTORY_LAST_FAILURE_OUTPUT="$out"
   finalize_session_log "$logfile" 0
   return "$status"
 }
@@ -1653,6 +2112,43 @@ for k in ("steps", "input_tokens", "output_tokens", "reasoning_tokens",
 # mismatched.
 FACTORY_GUARDRAIL_APPROVED_BRANCH="${FACTORY_GUARDRAIL_APPROVED_BRANCH:-factory-guardrail-approved}"
 FACTORY_GUARDRAIL_MANIFEST_PATH="${FACTORY_GUARDRAIL_MANIFEST_PATH:-guardrail-manifest.json}"
+
+# Single factory version: the orchestrator and the agent configuration come
+# from one owner-moved ref (a tag), and sessions are refused when the agent
+# configuration on origin/main has moved ahead of that ref.
+FACTORY_CONFIG_REF="${FACTORY_CONFIG_REF:-factory-config}"
+FACTORY_SHA=""
+FACTORY_CONFIG_PATHS=(.opencode/agents opencode.jsonc AGENTS.md)
+
+resolve_factory_config() {
+  local main_sha config_sha drift
+  main_sha="$(git rev-parse origin/main)"
+  # Fetch into a private ref so an unpublished local tag in a clone cannot
+  # masquerade as the owner-moved configuration.
+  if git fetch --quiet origin "+refs/tags/${FACTORY_CONFIG_REF}:refs/factory-config/${FACTORY_CONFIG_REF}" 2>/dev/null \
+      && config_sha="$(git rev-parse --verify "refs/factory-config/${FACTORY_CONFIG_REF}^{commit}" 2>/dev/null)" \
+      && [[ -n "$config_sha" ]]; then
+    :
+  else
+    config_sha="$main_sha"
+    log "factory config ref '$FACTORY_CONFIG_REF' is missing; using origin/main (create/move the tag to pin the factory version)"
+    FACTORY_SHA="$config_sha"
+    export FACTORY_SHA
+    emit_event factory_config_missing config_ref="$FACTORY_CONFIG_REF" fallback_sha="$main_sha"
+  fi
+  FACTORY_SHA="$config_sha"
+  export FACTORY_SHA
+}
+
+check_factory_config_drift() {
+  local drift
+  drift="$(git diff --name-only "$FACTORY_SHA" origin/main -- "${FACTORY_CONFIG_PATHS[@]}" 2>/dev/null || true)"
+  if [[ -n "$drift" ]]; then
+    emit_event guardrail_drift reason="factory_config_drift" config_ref="$FACTORY_CONFIG_REF" factory_sha="$FACTORY_SHA" detail="$(printf '%s' "$drift" | paste -sd, -)"
+    die "agent configuration on origin/main differs from '$FACTORY_CONFIG_REF' ($FACTORY_SHA); move the tag after review"
+  fi
+  emit_event factory_config_ok config_ref="$FACTORY_CONFIG_REF" factory_sha="$FACTORY_SHA"
+}
 check_guardrail_drift() {
   local approved_ref="origin/${FACTORY_GUARDRAIL_APPROVED_BRANCH}"
   local manifest_tmp reason detail verify_out verify_rc
@@ -1712,20 +2208,54 @@ if ! gh_run_capture "git_fetch_worktree" git -C "$FACTORY_WORKTREE" fetch --quie
   case "${GH_CATEGORY:-}" in auth|permission|rate_limit|transient) INFRA_FAILURE=1 ;; esac
 fi
 # Never discard in-progress agent work: only reset/clean when the worktree
-# is already clean. Interrupted per-issue worktrees are preserved.
+# is already clean. A worktree that stays dirty across ticks is rescued to a
+# branch after the third tick, then reset. node_modules (a build cache) is
+# excluded from the clean so every tick does not force a reinstall.
 if [[ -z "$(git -C "$FACTORY_WORKTREE" status --porcelain 2>/dev/null)" ]]; then
   git -C "$FACTORY_WORKTREE" checkout -f --detach origin/main >/dev/null 2>&1 || true
   git -C "$FACTORY_WORKTREE" reset --hard origin/main >/dev/null 2>&1 || true
-  git -C "$FACTORY_WORKTREE" clean -fdx >/dev/null 2>&1 || true
+  git -C "$FACTORY_WORKTREE" clean -fdx -e node_modules >/dev/null 2>&1 || true
+  rm -f "$(git -C "$FACTORY_WORKTREE" rev-parse --absolute-git-dir 2>/dev/null)/factory-dirty-ticks" 2>/dev/null || true
 else
-  log "preserving in-progress changes in $FACTORY_WORKTREE; skipping reset/clean"
-  emit_event dirty_worktree_skipped_reset worktree="$FACTORY_WORKTREE" reason="worktree dirty"
+  worktree_git_dir="$(git -C "$FACTORY_WORKTREE" rev-parse --absolute-git-dir 2>/dev/null || true)"
+  dirty_file="${worktree_git_dir:+$worktree_git_dir/factory-dirty-ticks}"
+  dirty_ticks=0
+  if [[ -n "$dirty_file" && -f "$dirty_file" ]]; then
+    dirty_ticks="$(cat "$dirty_file" 2>/dev/null || echo 0)"
+  fi
+  dirty_ticks=$((dirty_ticks + 1))
+  if [[ -n "$dirty_file" && "$dirty_ticks" -gt 2 ]]; then
+    rescue_ref="factory/rescue-$(date +%Y%m%d-%H%M%S)"
+    # Stage first so untracked files are part of the rescue snapshot.
+    git -C "$FACTORY_WORKTREE" add -A >/dev/null 2>&1 || true
+    rescue_commit="$(git -C "$FACTORY_WORKTREE" stash create "factory rescue $rescue_ref" 2>/dev/null || true)"
+    if [[ -n "$rescue_commit" ]] && git -C "$FACTORY_WORKTREE" branch "$rescue_ref" "$rescue_commit" 2>/dev/null; then
+      log "worktree dirty for $dirty_ticks ticks; saved to $rescue_ref and resetting"
+      emit_event dirty_worktree_rescued worktree="$FACTORY_WORKTREE" rescue_ref="$rescue_ref" dirty_ticks="$dirty_ticks"
+      git -C "$FACTORY_WORKTREE" checkout -f --detach origin/main >/dev/null 2>&1 || true
+      git -C "$FACTORY_WORKTREE" reset --hard origin/main >/dev/null 2>&1 || true
+      git -C "$FACTORY_WORKTREE" clean -fdx -e node_modules >/dev/null 2>&1 || true
+      rm -f "$dirty_file"
+    else
+      log "worktree dirty for $dirty_ticks ticks but rescue failed; preserving"
+      emit_event dirty_worktree_rescue_failed worktree="$FACTORY_WORKTREE" dirty_ticks="$dirty_ticks"
+      printf '%s\n' "$dirty_ticks" > "$dirty_file" 2>/dev/null || true
+    fi
+  else
+    [[ -n "$dirty_file" ]] && printf '%s\n' "$dirty_ticks" > "$dirty_file"
+    log "preserving in-progress changes in $FACTORY_WORKTREE (dirty tick $dirty_ticks); skipping reset/clean"
+    emit_event dirty_worktree_skipped_reset worktree="$FACTORY_WORKTREE" reason="worktree dirty" dirty_ticks="$dirty_ticks"
+  fi
 fi
 cd "$FACTORY_WORKTREE"
 
 # Fail before discovery or any session if guardrail files drifted from the
-# owner-moved configuration tag (issue #164).
+# owner-moved configuration tag (issues #164 and #190).
+resolve_factory_config
+emit_event tick_start opencode_version="$(opencode --version 2>/dev/null || echo unknown)"
+check_factory_config_drift
 check_guardrail_drift
+validate_configured_models
 
 plan_candidates=()
 plan_candidate_index=0
@@ -1806,7 +2336,7 @@ run_plan_action() {
   plan_count=$((plan_count + 1))
 
   emit_event issue.detected issue_id="$issue" kind="plan"
-  IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels)
+  IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels plan-task)
   emit_event plan_selected issue="$issue" model="${model:-}" backup_model="${backup_model:-}" tier_label="${tier_label:-default}"
   if [[ "$DRY_RUN" == 1 ]]; then
     log "dry-run: would plan issue #$issue (model: ${model:-opencode default}, backup: ${backup_model:-none}, on-usage-filled: $ON_USAGE_FILLED)"
@@ -1829,10 +2359,15 @@ run_plan_action() {
     return 0
   fi
   emit_event issue.assigned issue_id="$issue" kind="plan" agent_id="planner"
-  start_session "plan" "$issue" "" "factory: plan issue #$issue" "$model" "$backup_model" "$base_prompt
+  if start_session "plan" "$issue" "" "factory: plan issue #$issue" "$model" "$backup_model" "$base_prompt
 
 Context (issue body and trusted comments):
-$context" "${tier_label:-default}" "" || TICK_RC=1
+$context" "${tier_label:-default}" ""; then
+    apply_plan_labels "$issue" || TICK_RC=1
+  else
+    record_session_lesson "$issue"
+    TICK_RC=1
+  fi
   release_claim "$plan_claim"
 }
 
@@ -1840,6 +2375,10 @@ $context" "${tier_label:-default}" "" || TICK_RC=1
 fix_count=0
 fix_failures=0
 if [[ "$MAX_FIX_SESSIONS" -gt 0 ]]; then
+  # Keep the escalation label available even before the first blocked PR.
+  if [[ "$DRY_RUN" != 1 ]]; then
+    ensure_blocked_label
+  fi
   fix_candidates_output=""
   fix_err="$(mktemp)"
   for attempt in $(seq 1 "$FACTORY_GH_RETRIES"); do
@@ -1859,14 +2398,21 @@ if [[ "$MAX_FIX_SESSIONS" -gt 0 ]]; then
     cat "$fix_err" >&2
   fi
   rm -f "$fix_err"
+  # Split discovery output into fix candidates and blocked (escalation) PRs.
+  blocked_prs_output="$(printf '%s\n' "$fix_candidates_output" | grep '^blocked' || true)"
+  fix_candidates_output="$(printf '%s\n' "$fix_candidates_output" | grep -v '^blocked' || true)"
+  while IFS=$'\t' read -r _b blocked_pr blocked_issue blocked_sha blocked_attempts; do
+    [[ -z "$blocked_pr" ]] && continue
+    if [[ "$DRY_RUN" == 1 ]]; then
+      log "dry-run: would escalate PR #$blocked_pr ($blocked_attempts attempts) with $BLOCKED_LABEL"
+      emit_event dry_run kind="block" pr="$blocked_pr" issue="$blocked_issue"
+    else
+      escalate_blocked_pr "$blocked_pr" "$blocked_issue" "$blocked_sha" "$blocked_attempts"
+    fi
+  done <<< "$blocked_prs_output"
   while IFS=$'\t' read -r pr_number issue_number head_sha reasons marker; do
     [[ -z "$pr_number" ]] && continue
     [[ "$fix_count" -ge "$MAX_FIX_SESSIONS" ]] && break
-    if [[ "$(has_pr_marker "$pr_number" "$marker")" == "true" ]]; then
-      log "PR #$pr_number already attempted for head $head_sha ($reasons); skipping"
-      emit_event marker_skip pr="$pr_number" reason="already attempted"
-      continue
-    fi
     if [[ "$(has_marker "$issue_number" "$BUILD_MARKER")" == "true" ]]; then
       log "issue #$issue_number already built; skipping fix for PR #$pr_number"
       emit_event marker_skip issue="$issue_number" pr="$pr_number" reason="already built"
@@ -1882,7 +2428,7 @@ if [[ "$MAX_FIX_SESSIONS" -gt 0 ]]; then
       fi
     fi
     mapfile -t labels < <(issue_labels "$issue_number" 2>/dev/null || true)
-    IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels "${labels[@]}")
+    IFS=$'\t' read -r model backup_model tier_label < <(model_for_fix "$reasons" "${labels[@]}")
     area_labels="$(printf '%s\n' "${labels[@]}" | grep -E '^(backend|frontend|dev-ops)$' | paste -sd, - 2>/dev/null || true)"
     emit_event fix_selected pr="$pr_number" issue="$issue_number" reasons="$reasons" model="${model:-}" backup_model="${backup_model:-}" tier_label="${tier_label:-default}" area_labels="${area_labels:-}"
     if [[ "$DRY_RUN" == 1 ]]; then
@@ -1890,7 +2436,8 @@ if [[ "$MAX_FIX_SESSIONS" -gt 0 ]]; then
       emit_event dry_run kind="fix" pr="$pr_number" issue="$issue_number"
       fix_count=$((fix_count + 1))
     else
-      fix_base_prompt="$(fix_prompt "$pr_number" "$issue_number" "$reasons" "$marker")"
+      fix_log_excerpt="$(failing_ci_excerpt "$pr_number" "$issue_number")"
+      fix_base_prompt="$(fix_prompt "$pr_number" "$issue_number" "$reasons" "$marker" "$fix_log_excerpt")"
       if ! fix_context="$(prompt_context "$issue_number" "$pr_number")"; then
         log "could not build trusted context for PR #$pr_number; skipping session"
         emit_event marker_skip pr="$pr_number" reason="context-unavailable"
@@ -1949,13 +2496,15 @@ print(("true" if trusted else "false") + "\t" + (pr.get("headRefOid") or ""))
         release_claim "$claim_dir"
         continue
       fi
+      post_attempt_marker "$pr_number" "$head_sha" "$reasons"
       emit_event issue.assigned issue_id="$issue_number" pr_number="$pr_number" kind="fix" agent_id="fixer"
       if start_session "fix" "$issue_number" "$pr_number" "factory: fix PR #$pr_number (issue #$issue_number)" "$model" "$backup_model" "$fix_base_prompt
 
 Context (issue/PR body and trusted comments):
 $fix_context" "${tier_label:-default}" "${area_labels:-}"; then
-        :
+        orchestrate_session_merge "fix" "$issue_number" "$pr_number" "$model" || fix_failures=$((fix_failures + 1))
       else
+        record_session_lesson "$issue_number"
         fix_failures=$((fix_failures + 1))
       fi
       release_claim "$claim_dir"
@@ -1967,6 +2516,7 @@ $fix_context" "${tier_label:-default}" "${area_labels:-}"; then
 fi
 
 # Build path, sub-path 2
+check_main_health
 build_issue=""
 build_candidates_output=""
 build_err="$(mktemp)"
@@ -2013,6 +2563,11 @@ while IFS= read -r candidate; do
   break
 done <<< "$build_candidates_output"
 
+if [[ "$MAIN_BROKEN" -eq 1 && -n "$build_issue" ]]; then
+  log "main branch is broken; pausing build of #$build_issue"
+  emit_event build_paused issue="$build_issue" reason="main_broken"
+  build_issue=""
+fi
 if [[ -n "$build_issue" ]]; then
   emit_event issue.detected issue_id="$build_issue" kind="build"
   emit_event build_selected issue="$build_issue"
@@ -2102,6 +2657,13 @@ fi
 if [[ -n "$build_issue" ]]; then
   mapfile -t labels < <(issue_labels "$build_issue" 2>/dev/null || true)
   IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels "${labels[@]}")
+  mapfile -t build_paths < <(issue_paths "$build_issue")
+  effective_tier="$(python3 "$SCRIPT_DIR/lib/factory.py" tier-floor "$tier_label" "${build_paths[@]}")"
+  if [[ "$effective_tier" != "$tier_label" ]]; then
+    emit_event tier_floor_applied issue="$build_issue" planned="$tier_label" effective="$effective_tier"
+    labels+=("$effective_tier")
+    IFS=$'\t' read -r model backup_model tier_label < <(model_for_labels "${labels[@]}")
+  fi
   area_labels="$(printf '%s\n' "${labels[@]}" | grep -E '^(backend|frontend|dev-ops)$' | paste -sd, - 2>/dev/null || true)"
   if [[ "$DRY_RUN" == 1 ]]; then
     log "dry-run: would build issue #$build_issue (model: ${model:-opencode default}, backup: ${backup_model:-none}, on-usage-filled: $ON_USAGE_FILLED)"
@@ -2112,7 +2674,7 @@ if [[ -n "$build_issue" ]]; then
       log "issue #$build_issue already claimed for build; skipping"
       emit_event claim_conflict issue="$build_issue" reason="${build_claim:-claim-failed}" kind="build"
     else
-      build_base_prompt="$(build_prompt "$build_issue")"
+      build_base_prompt="$(build_prompt "$build_issue" "$area_labels" "$model" "$tier_label")"
       if ! build_context="$(prompt_context "$build_issue")"; then
         log "could not build trusted context for issue #$build_issue; skipping session"
         emit_event marker_skip issue="$build_issue" reason="context-unavailable"
@@ -2120,10 +2682,16 @@ if [[ -n "$build_issue" ]]; then
         TICK_RC=1
       else
         emit_event issue.assigned issue_id="$build_issue" kind="build" agent_id="builder"
-        start_session "build" "$build_issue" "" "factory: build issue #$build_issue" "$model" "$backup_model" "$build_base_prompt
+        if start_session "build" "$build_issue" "" "factory: build issue #$build_issue" "$model" "$backup_model" "$build_base_prompt
 
 Context (issue body and trusted comments):
-$build_context" "${tier_label:-default}" "${area_labels:-}" || TICK_RC=1
+$build_context" "${tier_label:-default}" "${area_labels:-}"; then
+          build_pr="$(open_factory_pr_for_issue "$build_issue" 2>/dev/null || true)"
+          orchestrate_session_merge "build" "$build_issue" "$build_pr" "$model" || TICK_RC=1
+        else
+          record_session_lesson "$build_issue"
+          TICK_RC=1
+        fi
         release_claim "$build_claim"
       fi
     fi

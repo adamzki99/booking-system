@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-import json, math, subprocess, sys
+import json, math, os, subprocess, sys
 sys.path.insert(0, "/".join(__file__.split("/")[:-1]) + "/lib")
 import factory
 
 APPROVED_LABEL = sys.argv[1] if len(sys.argv) > 1 else "owner approved"
+
+
+FACTORY_LOGIN = os.environ.get("FACTORY_LOGIN", "")
 
 
 def gh_json(*args):
@@ -11,6 +14,54 @@ def gh_json(*args):
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout or "").strip())
     return json.loads(r.stdout or "null")
+
+
+def gh_text(*args):
+    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or "").strip())
+    return r.stdout
+
+
+def parse_paginated(text):
+    """Parse one or more concatenated JSON documents (gh --paginate output)."""
+    decoder = json.JSONDecoder()
+    idx = 0
+    items = []
+    while idx < len(text):
+        while idx < len(text) and text[idx].isspace():
+            idx += 1
+        if idx >= len(text):
+            break
+        document, idx = decoder.raw_decode(text, idx)
+        if isinstance(document, list):
+            items.extend(document)
+        elif isinstance(document, dict):
+            items.append(document)
+    return items
+
+
+def owner_approved(issue_number, full_name, owner):
+    """Require the latest owner-approved label event to be by the owner.
+
+    Fails closed: an unreadable timeline or a missing event means the issue is
+    not a build candidate.
+    """
+    try:
+        timeline = parse_paginated(
+            gh_text("api", "--paginate", f"repos/{full_name}/issues/{issue_number}/timeline")
+        )
+    except Exception as e:
+        sys.stderr.write(f"[factory-tick] approval timeline unavailable for #{issue_number}: {e}\n")
+        return False
+    actor = factory.latest_label_actor(timeline, APPROVED_LABEL)
+    if not factory.approval_actor_allowed(actor, owner, FACTORY_LOGIN):
+        sys.stderr.write(
+            f"[factory-tick] issue #{issue_number} {APPROVED_LABEL} was applied by "
+            f"'{actor or 'unknown'}', not the owner; skipping\n"
+        )
+        return False
+    return True
 
 
 def main():
@@ -29,8 +80,20 @@ def main():
 
     try:
         repo = gh_json("repo", "view", "--json", "owner,nameWithOwner")
-        owner = repo["owner"]["login"]
-        full = repo["nameWithOwner"]
+    except Exception as e:
+        sys.stderr.write(f"[factory-tick] build discovery unavailable: {e}\n")
+        raise SystemExit(1)
+    owner = ((repo or {}).get("owner") or {}).get("login") or ""
+    full = (repo or {}).get("nameWithOwner") or ""
+    if not owner or not full:
+        sys.stderr.write("[factory-tick] build discovery unavailable: repository owner unknown\n")
+        raise SystemExit(1)
+
+    issues = [issue for issue in issues if owner_approved(issue.get("number"), full, owner)]
+    if not issues:
+        raise SystemExit(0)
+
+    try:
         projects = []
         for q in (
             "query($login:String!){ user(login:$login){ projectsV2(first:50){ nodes{ number id createdAt closed } } } }",

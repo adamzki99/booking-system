@@ -1,3 +1,4 @@
 repo: https://github.com/juliusbrussee/caveman.git
 path: skills/surgical-patch
-ref: default
+ref: 41d4d9afb04a62a4ced3285326998b44895493b1
+tree_hash: d9ad185dcedf6e28aeda7e3fe98199160b3b0c02a3390f64bf07918c70f51698
