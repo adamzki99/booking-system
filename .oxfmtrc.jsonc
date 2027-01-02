@@ -8,6 +8,7 @@
     "**/dist/**",
     "**/package-lock.json",
     ".opencode/skills/**",
+    ".agents/skills/**",
     ".opencode/commands/**",
     ".opencode/agents/**",
     "projects/sauna/docs/mocks/**",

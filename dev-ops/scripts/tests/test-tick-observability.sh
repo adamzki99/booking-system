@@ -63,6 +63,7 @@ PATH="$stubs:$PATH" \
   FACTORY_LOG_FILE="$tmp/tick.jsonl" \
   FACTORY_METRICS_DIR="$tmp/metrics" \
   FACTORY_SESSION_LOG_DIR="$tmp/sessions" \
+  FACTORY_LESSONS_FILE="$tmp/LESSONS.md" \
   FACTORY_CLAIM_DIR="$tmp/claims" \
   bash "$TICK" --dry-run >"$tmp/lock-stdout" 2>"$tmp/lock-stderr"
 rc=$?
@@ -120,6 +121,7 @@ PATH="$stubs:$PATH" \
   FACTORY_LOG_FILE="$tmp/not-a-directory/tick.jsonl" \
   FACTORY_METRICS_DIR="$tmp/failure-metrics" \
   FACTORY_SESSION_LOG_DIR="$tmp/failure-sessions" \
+  FACTORY_LESSONS_FILE="$tmp/LESSONS.md" \
   FACTORY_CLAIM_DIR="$tmp/failure-claims" \
   bash "$tmp/tick-repo/dev-ops/factory/tick.sh" --dry-run \
     >"$tmp/failure-stdout" 2>"$tmp/failure-stderr"
@@ -153,6 +155,7 @@ PATH="$stubs:$PATH" \
   FACTORY_LOG_FILE="$tmp/final-events.jsonl" \
   FACTORY_METRICS_DIR="$tmp/final-metrics" \
   FACTORY_SESSION_LOG_DIR="$tmp/final-sessions" \
+  FACTORY_LESSONS_FILE="$tmp/LESSONS.md" \
   FACTORY_CLAIM_DIR="$tmp/final-claims" \
   bash "$tmp/tick-repo/dev-ops/factory/tick.sh" --dry-run \
     >"$tmp/final-stdout" 2>"$tmp/final-stderr"

@@ -171,6 +171,7 @@ run_tick() {
     FACTORY_LOG_FILE="$events" \
     FACTORY_METRICS_DIR="$tmp/$name-metrics" \
     FACTORY_SESSION_LOG_DIR="$tmp/$name-sessions" \
+    FACTORY_LESSONS_FILE="$tmp/LESSONS.md" \
     FACTORY_CLAIM_DIR="$tmp/$name-claims" \
     FACTORY_LOGIN="${FACTORY_LOGIN:-factory-bot}" \
     FACTORY_TRUSTED_LOGINS="owner" \

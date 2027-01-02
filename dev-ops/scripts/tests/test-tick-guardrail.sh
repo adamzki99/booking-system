@@ -105,6 +105,7 @@ run_tick() {
     FACTORY_TRUSTED_LOGINS="owner" \
     FACTORY_CLAIM_DIR="$tmp/claims" \
     FACTORY_SESSION_LOG_DIR="$tmp/sessions" \
+    FACTORY_LESSONS_FILE="$tmp/LESSONS.md" \
     bash "$TICK" >"$log.out" 2>&1
   RC=$?
   set -e

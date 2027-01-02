@@ -60,6 +60,31 @@ done < <(
   done
 )
 
+# Freehand reads .agents/skills; it must mirror the OpenCode install exactly.
+MIRROR_DIR="$ROOT/.agents/skills"
+if [[ ! -d "$MIRROR_DIR" ]]; then
+  err ".agents/skills is missing; run dev-ops/scripts/request-skills.sh --local"
+else
+  for source in "$SKILLS_DIR"/*/.source; do
+    [[ -f "$source" ]] || continue
+    id="$(basename "$(dirname "$source")")"
+    mirror="$MIRROR_DIR/$id"
+    if [[ ! -d "$mirror" ]]; then
+      err "$id: missing from .agents/skills"
+      continue
+    fi
+    cmp -s "$source" "$mirror/.source" \
+      || err "$id: .agents/skills/.source differs from .opencode/skills/.source"
+    [[ "$(bash "$HASHER" "$mirror")" == "$(bash "$HASHER" "$(dirname "$source")")" ]] \
+      || err "$id: .agents/skills tree differs from .opencode/skills"
+  done
+  for mirror in "$MIRROR_DIR"/*; do
+    [[ -d "$mirror" ]] || continue
+    [[ -d "$SKILLS_DIR/$(basename "$mirror")" ]] \
+      || err "$(basename "$mirror"): extra skill in .agents/skills"
+  done
+fi
+
 if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi

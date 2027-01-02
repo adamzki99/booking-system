@@ -103,6 +103,7 @@ run_tick() {
     FACTORY_LOG_FILE="$1" \
     FACTORY_METRICS_DIR="$tmp/metrics" \
     FACTORY_SESSION_LOG_DIR="$tmp/sessions" \
+    FACTORY_LESSONS_FILE="$tmp/LESSONS.md" \
     FACTORY_CLAIM_DIR="$tmp/claims" \
     FACTORY_LOGIN="factory-bot" \
     FACTORY_TRUSTED_LOGINS="owner" \
